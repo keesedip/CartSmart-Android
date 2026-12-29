@@ -9,9 +9,12 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,64 +38,68 @@ fun LiquidGlassBackground(
 ) {
     val isDark = LocalIsDarkTheme.current
 
-    Box(modifier = modifier.fillMaxSize()) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val baseColors = if (isDark) {
-                listOf(Color(0xFF0A1014), Color(0xFF0E171D), Color(0xFF0B1115))
-            } else {
-                listOf(Color(0xFFE6F1EC), Color(0xFFF0F5F6), Color(0xFFECEEE8))
-            }
-            drawRect(
-                brush = Brush.linearGradient(
-                    colors = baseColors,
-                    start = Offset(0f, 0f),
-                    end = Offset(size.width, size.height),
+    CompositionLocalProvider(
+        LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+    ) {
+        Box(modifier = modifier.fillMaxSize()) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val baseColors = if (isDark) {
+                    listOf(Color(0xFF0A1014), Color(0xFF0E171D), Color(0xFF0B1115))
+                } else {
+                    listOf(Color(0xFFE6F1EC), Color(0xFFF0F5F6), Color(0xFFECEEE8))
+                }
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = baseColors,
+                        start = Offset(0f, 0f),
+                        end = Offset(size.width, size.height),
+                    )
                 )
-            )
 
-            // Top-right soft emerald glow
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        if (isDark) Color(0xFF28B574).copy(alpha = 0.22f) else Color(0xFF63D0A0).copy(alpha = 0.28f),
-                        Color.Transparent,
+                // Top-right soft emerald glow
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            if (isDark) Color(0xFF28B574).copy(alpha = 0.22f) else Color(0xFF63D0A0).copy(alpha = 0.28f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(size.width * 0.88f, size.height * 0.08f),
+                        radius = size.width * 0.78f,
                     ),
-                    center = Offset(size.width * 0.88f, size.height * 0.08f),
                     radius = size.width * 0.78f,
-                ),
-                radius = size.width * 0.78f,
-                center = Offset(size.width * 0.88f, size.height * 0.08f),
-            )
+                    center = Offset(size.width * 0.88f, size.height * 0.08f),
+                )
 
-            // Mid-right subtle warm amber refractive sheen
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        if (isDark) Color(0xFFF5BA42).copy(alpha = 0.10f) else Color(0xFFF7D488).copy(alpha = 0.26f),
-                        Color.Transparent,
+                // Mid-right subtle warm amber refractive sheen
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            if (isDark) Color(0xFFF5BA42).copy(alpha = 0.10f) else Color(0xFFF7D488).copy(alpha = 0.26f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(size.width * 0.92f, size.height * 0.56f),
+                        radius = size.width * 0.65f,
                     ),
-                    center = Offset(size.width * 0.92f, size.height * 0.56f),
                     radius = size.width * 0.65f,
-                ),
-                radius = size.width * 0.65f,
-                center = Offset(size.width * 0.92f, size.height * 0.56f),
-            )
+                    center = Offset(size.width * 0.92f, size.height * 0.56f),
+                )
 
-            // Bottom-left cool mint/teal ambient orb
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        if (isDark) Color(0xFF2FA3A8).copy(alpha = 0.16f) else Color(0xFF7FD1BE).copy(alpha = 0.25f),
-                        Color.Transparent,
+                // Bottom-left cool mint/teal ambient orb
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            if (isDark) Color(0xFF2FA3A8).copy(alpha = 0.16f) else Color(0xFF7FD1BE).copy(alpha = 0.25f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(size.width * 0.12f, size.height * 0.86f),
+                        radius = size.width * 0.72f,
                     ),
-                    center = Offset(size.width * 0.12f, size.height * 0.86f),
                     radius = size.width * 0.72f,
-                ),
-                radius = size.width * 0.72f,
-                center = Offset(size.width * 0.12f, size.height * 0.86f),
-            )
+                    center = Offset(size.width * 0.12f, size.height * 0.86f),
+                )
+            }
+            content()
         }
-        content()
     }
 }
 
@@ -120,7 +127,7 @@ fun glassBorderBrush(isDark: Boolean, accentTint: Color? = null): Brush {
 @Composable
 fun glassFillBrush(isDark: Boolean, tint: Color? = null, elevated: Boolean = false): Brush {
     val base = if (isDark) {
-        Color(0xFF172229).copy(alpha = if (elevated) 0.88f else 0.68f)
+        Color(0xFF172229).copy(alpha = if (elevated) 0.88f else 0.72f)
     } else {
         Color.White.copy(alpha = if (elevated) 0.90f else 0.68f)
     }
@@ -168,23 +175,27 @@ fun LiquidGlassCard(
     val isDark = LocalIsDarkTheme.current
     val ambientShadow = if (isDark) Color.Black.copy(alpha = 0.5f) else Color(0xFF1A3A2C).copy(alpha = 0.10f)
 
-    Box(
-        modifier = modifier
-            .shadow(
-                elevation = shadowElevation,
-                shape = shape,
-                ambientColor = ambientShadow,
-                spotColor = ambientShadow,
-            )
-            .clip(shape)
-            .background(glassFillBrush(isDark = isDark, tint = accentTint, elevated = elevated))
-            .border(
-                width = 1.dp,
-                brush = glassBorderBrush(isDark = isDark, accentTint = accentTint),
-                shape = shape,
-            ),
-        content = content,
-    )
+    CompositionLocalProvider(
+        LocalContentColor provides MaterialTheme.colorScheme.onSurface,
+    ) {
+        Box(
+            modifier = modifier
+                .shadow(
+                    elevation = shadowElevation,
+                    shape = shape,
+                    ambientColor = ambientShadow,
+                    spotColor = ambientShadow,
+                )
+                .clip(shape)
+                .background(glassFillBrush(isDark = isDark, tint = accentTint, elevated = elevated))
+                .border(
+                    width = 1.dp,
+                    brush = glassBorderBrush(isDark = isDark, accentTint = accentTint),
+                    shape = shape,
+                ),
+            content = content,
+        )
+    }
 }
 
 @Composable
@@ -197,9 +208,9 @@ fun LiquidGlassPill(
     val isDark = LocalIsDarkTheme.current
     val shape = RoundedCornerShape(99.dp)
     val bgColor = when {
-        accentTint != null && isDark -> accentTint.copy(alpha = 0.22f)
+        accentTint != null && isDark -> accentTint.copy(alpha = 0.24f)
         accentTint != null -> accentTint.copy(alpha = 0.15f)
-        isDark -> Color(0xFF1B2730).copy(alpha = 0.72f)
+        isDark -> Color(0xFF1D2A33).copy(alpha = 0.80f)
         else -> Color.White.copy(alpha = 0.76f)
     }
     val borderColor = if (isDark) {
@@ -207,6 +218,7 @@ fun LiquidGlassPill(
     } else {
         Color.White.copy(alpha = 0.9f)
     }
+    val textColor = MaterialTheme.colorScheme.onSurface
 
     if (onClick != null) {
         Surface(
@@ -214,6 +226,7 @@ fun LiquidGlassPill(
             modifier = modifier,
             shape = shape,
             color = bgColor,
+            contentColor = textColor,
             border = BorderStroke(1.dp, borderColor),
             shadowElevation = if (isDark) 0.dp else 2.dp,
         ) {
@@ -224,6 +237,7 @@ fun LiquidGlassPill(
             modifier = modifier,
             shape = shape,
             color = bgColor,
+            contentColor = textColor,
             border = BorderStroke(1.dp, borderColor),
             shadowElevation = if (isDark) 0.dp else 2.dp,
         ) {

@@ -19,7 +19,7 @@ import com.keesedip.cartsmart.domain.model.DEFAULT_LIST_NAME
         LearnedCategoryEntity::class,
         CategoryOrderEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class CartSmartDatabase : RoomDatabase() {
@@ -59,6 +59,14 @@ abstract class CartSmartDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `shopping_lists` ADD COLUMN `syncRoomId` TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE `shopping_lists` ADD COLUMN `syncSecret` TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE `shopping_lists` ADD COLUMN `syncOwnerUid` TEXT DEFAULT NULL")
+            }
+        }
+
         private val ON_CREATE_CALLBACK = object : Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 super.onCreate(db)
@@ -78,7 +86,7 @@ abstract class CartSmartDatabase : RoomDatabase() {
                     CartSmartDatabase::class.java,
                     "cartsmart.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .addCallback(ON_CREATE_CALLBACK)
                     .build()
                     .also { INSTANCE = it }

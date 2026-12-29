@@ -6,6 +6,10 @@ import com.keesedip.cartsmart.data.local.CustomCategoryEntity
 import com.keesedip.cartsmart.data.local.LearnedCategoryEntity
 import com.keesedip.cartsmart.data.local.ShoppingItemEntity
 import com.keesedip.cartsmart.data.local.ShoppingListEntity
+import com.keesedip.cartsmart.data.sync.FirebaseLiveSyncManager
+import com.keesedip.cartsmart.data.sync.JoinRoomResult
+import com.keesedip.cartsmart.data.sync.RoomSyncStatus
+import com.keesedip.cartsmart.data.sync.ShareRoomResult
 import com.keesedip.cartsmart.domain.backup.BackupCodec
 import com.keesedip.cartsmart.domain.classifier.DefaultCategories
 import com.keesedip.cartsmart.domain.classifier.ItemClassifier
@@ -20,7 +24,10 @@ import com.keesedip.cartsmart.domain.model.ImportSummary
 import com.keesedip.cartsmart.domain.model.ItemStatus
 import com.keesedip.cartsmart.domain.model.ShoppingItem
 import com.keesedip.cartsmart.domain.model.ShoppingList
+import com.keesedip.cartsmart.domain.sync.LiveSyncInvite
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import java.util.UUID
 
@@ -40,7 +47,13 @@ sealed interface AddItemOutcome {
     data class AlreadyOpen(val itemId: String, val summary: String) : AddItemOutcome
 }
 
-class CartSmartRepository(private val dao: CartSmartDao) {
+class CartSmartRepository(
+    private val dao: CartSmartDao,
+    private val liveSync: FirebaseLiveSyncManager? = null,
+) {
+    private val emptyStatuses = MutableStateFlow<Map<String, RoomSyncStatus>>(emptyMap())
+    val roomStatuses: StateFlow<Map<String, RoomSyncStatus>>
+        get() = liveSync?.roomStatuses ?: emptyStatuses
 
     private val coreFlows = combine(
         dao.observeLists(),
@@ -90,6 +103,31 @@ class CartSmartRepository(private val dao: CartSmartDao) {
         val learned: Map<String, String>,
     )
 
+    private suspend fun roomIdForList(listId: String): String? =
+        dao.getAllLists().firstOrNull { it.id == listId }?.syncRoomId?.takeIf { it.isNotBlank() }
+
+    fun currentSyncUid(): String? = liveSync?.currentUidOrNull()
+
+    suspend fun shareList(listId: String): ShareRoomResult {
+        ensureDefaultListExists()
+        val sync = liveSync ?: throw IllegalStateException("Live-Sync ist nicht initialisiert.")
+        val list = dao.getAllLists().firstOrNull { it.id == listId }?.toDomain()
+            ?: throw IllegalStateException("Liste nicht gefunden.")
+        return sync.shareList(list)
+    }
+
+    suspend fun joinSharedList(invite: LiveSyncInvite): JoinRoomResult {
+        ensureDefaultListExists()
+        val sync = liveSync ?: throw IllegalStateException("Live-Sync ist nicht initialisiert.")
+        return sync.joinRoom(invite)
+    }
+
+    suspend fun stopOrLeaveSync(listId: String, deleteRoomIfOwner: Boolean) {
+        val sync = liveSync ?: return
+        val list = dao.getAllLists().firstOrNull { it.id == listId }?.toDomain() ?: return
+        sync.stopOrLeaveSync(list, deleteRoomIfOwner)
+    }
+
     suspend fun ensureDefaultListExists() {
         if (dao.getAllLists().isEmpty()) {
             dao.upsertList(
@@ -135,12 +173,20 @@ class CartSmartRepository(private val dao: CartSmartDao) {
                 createdAt = System.currentTimeMillis(),
             )
         val cleanIcon = icon.trim().take(8).ifEmpty { DEFAULT_LIST_ICON }
-        dao.upsertList(existing.copy(name = cleanName, icon = cleanIcon))
+        val updated = existing.copy(name = cleanName, icon = cleanIcon)
+        dao.upsertList(updated)
+        if (!updated.syncRoomId.isNullOrBlank()) {
+            liveSync?.pushListMetadataAsync(updated.toDomain())
+        }
     }
 
     suspend fun deleteList(listId: String): String? {
         val all = dao.getAllLists()
         if (all.size <= 1) return null
+        val target = all.firstOrNull { it.id == listId }
+        if (target != null && !target.syncRoomId.isNullOrBlank()) {
+            liveSync?.stopOrLeaveSync(target.toDomain(), deleteRoomIfOwner = false)
+        }
         dao.deleteListWithItems(listId)
         return all.firstOrNull { it.id != listId }?.id ?: DEFAULT_LIST_ID
     }
@@ -156,6 +202,7 @@ class CartSmartRepository(private val dao: CartSmartDao) {
 
         val key = ItemClassifier.normalizeKey(text)
         val now = System.currentTimeMillis()
+        val roomId = roomIdForList(listId)
 
         if (!overrideCategory.isNullOrBlank() && key.isNotEmpty()) {
             dao.upsertLearned(LearnedCategoryEntity(key, overrideCategory.trim()))
@@ -170,11 +217,9 @@ class CartSmartRepository(private val dao: CartSmartDao) {
             if (existingOpen.summary != text) {
                 val parsedNew = ItemClassifier.parseQuantity(text)
                 if (parsedNew.quantity.isNotEmpty() || !existingOpen.summary.equals(text, ignoreCase = true)) {
-                    dao.upsertItem(
-                        ShoppingItemEntity.fromDomain(
-                            existingOpen.copy(summary = text, updatedAt = now)
-                        )
-                    )
+                    val updated = existingOpen.copy(summary = text, updatedAt = now)
+                    dao.upsertItem(ShoppingItemEntity.fromDomain(updated))
+                    roomId?.let { liveSync?.pushItemUpsertAsync(it, updated) }
                     return AddItemOutcome.UpdatedExisting(existingOpen.id, text)
                 }
             }
@@ -186,40 +231,40 @@ class CartSmartRepository(private val dao: CartSmartDao) {
         }
         if (existingCompleted != null) {
             val nextSort = dao.getMaxSortOrderForList(listId) + 1
-            dao.upsertItem(
-                ShoppingItemEntity.fromDomain(
-                    existingCompleted.copy(
-                        summary = text,
-                        status = ItemStatus.NEEDS_ACTION,
-                        inCart = false,
-                        sortOrder = nextSort,
-                        updatedAt = now,
-                    )
-                )
+            val reactivated = existingCompleted.copy(
+                summary = text,
+                status = ItemStatus.NEEDS_ACTION,
+                inCart = false,
+                sortOrder = nextSort,
+                updatedAt = now,
             )
+            dao.upsertItem(ShoppingItemEntity.fromDomain(reactivated))
+            roomId?.let { liveSync?.pushItemUpsertAsync(it, reactivated) }
             return AddItemOutcome.Reactivated(existingCompleted.id)
         }
 
         val newId = UUID.randomUUID().toString()
         val nextSort = dao.getMaxSortOrderForList(listId) + 1
-        dao.upsertItem(
-            ShoppingItemEntity(
-                id = newId,
-                listId = listId,
-                summary = text,
-                note = "",
-                status = ItemStatus.NEEDS_ACTION.name,
-                inCart = false,
-                sortOrder = nextSort,
-                updatedAt = now,
-            )
+        val created = ShoppingItemEntity(
+            id = newId,
+            listId = listId,
+            summary = text,
+            note = "",
+            status = ItemStatus.NEEDS_ACTION.name,
+            inCart = false,
+            sortOrder = nextSort,
+            updatedAt = now,
         )
+        dao.upsertItem(created)
+        roomId?.let { liveSync?.pushItemUpsertAsync(it, created.toDomain()) }
         return AddItemOutcome.Added(newId)
     }
 
     suspend fun toggleCart(itemId: String) {
         val entity = dao.getItemById(itemId) ?: return
-        dao.upsertItem(entity.copy(inCart = !entity.inCart, updatedAt = System.currentTimeMillis()))
+        val updated = entity.copy(inCart = !entity.inCart, updatedAt = System.currentTimeMillis())
+        dao.upsertItem(updated)
+        roomIdForList(updated.listId)?.let { liveSync?.pushItemUpsertAsync(it, updated.toDomain()) }
     }
 
     suspend fun checkoutInCart(listId: String): List<String> {
@@ -228,15 +273,17 @@ class CartSmartRepository(private val dao: CartSmartDao) {
             it.status == ItemStatus.NEEDS_ACTION.name && it.inCart
         }
         if (targets.isEmpty()) return emptyList()
-        dao.upsertItems(
-            targets.map {
-                it.copy(
-                    status = ItemStatus.COMPLETED.name,
-                    inCart = false,
-                    updatedAt = now,
-                )
-            }
-        )
+        val updated = targets.map {
+            it.copy(
+                status = ItemStatus.COMPLETED.name,
+                inCart = false,
+                updatedAt = now,
+            )
+        }
+        dao.upsertItems(updated)
+        roomIdForList(listId)?.let { roomId ->
+            liveSync?.pushItemsUpsertAsync(roomId, updated.map { it.toDomain() })
+        }
         return targets.map { it.id }
     }
 
@@ -244,15 +291,19 @@ class CartSmartRepository(private val dao: CartSmartDao) {
         val now = System.currentTimeMillis()
         val targets = dao.getAllItems().filter { it.id in itemIds }
         if (targets.isEmpty()) return
-        dao.upsertItems(
-            targets.map {
-                it.copy(
-                    status = ItemStatus.NEEDS_ACTION.name,
-                    inCart = true,
-                    updatedAt = now,
-                )
+        val updated = targets.map {
+            it.copy(
+                status = ItemStatus.NEEDS_ACTION.name,
+                inCart = true,
+                updatedAt = now,
+            )
+        }
+        dao.upsertItems(updated)
+        updated.groupBy { it.listId }.forEach { (listId, listItems) ->
+            roomIdForList(listId)?.let { roomId ->
+                liveSync?.pushItemsUpsertAsync(roomId, listItems.map { it.toDomain() })
             }
-        )
+        }
     }
 
     suspend fun clearCart(listId: String) {
@@ -261,11 +312,23 @@ class CartSmartRepository(private val dao: CartSmartDao) {
             it.status == ItemStatus.NEEDS_ACTION.name && it.inCart
         }
         if (targets.isEmpty()) return
-        dao.upsertItems(targets.map { it.copy(inCart = false, updatedAt = now) })
+        val updated = targets.map { it.copy(inCart = false, updatedAt = now) }
+        dao.upsertItems(updated)
+        roomIdForList(listId)?.let { roomId ->
+            liveSync?.pushItemsUpsertAsync(roomId, updated.map { it.toDomain() })
+        }
     }
 
     suspend fun clearHistoryForList(listId: String) {
+        val completedIds = dao.getItemsForList(listId)
+            .filter { it.status == ItemStatus.COMPLETED.name }
+            .map { it.id }
         dao.clearCompletedHistoryForList(listId)
+        if (completedIds.isNotEmpty()) {
+            roomIdForList(listId)?.let { roomId ->
+                liveSync?.pushItemsDeleteAsync(roomId, completedIds)
+            }
+        }
     }
 
     suspend fun updateItem(
@@ -300,22 +363,31 @@ class CartSmartRepository(private val dao: CartSmartDao) {
             }
         }
 
-        val nextListId = targetListId?.takeIf { it.isNotBlank() } ?: entity.listId
-        val nextSortOrder = if (nextListId != entity.listId) {
+        val oldListId = entity.listId
+        val nextListId = targetListId?.takeIf { it.isNotBlank() } ?: oldListId
+        val nextSortOrder = if (nextListId != oldListId) {
             dao.getMaxSortOrderForList(nextListId) + 1
         } else {
             entity.sortOrder
         }
 
-        dao.upsertItem(
-            entity.copy(
-                listId = nextListId,
-                summary = cleanName,
-                note = newNote.trim(),
-                sortOrder = nextSortOrder,
-                updatedAt = System.currentTimeMillis(),
-            )
+        val updated = entity.copy(
+            listId = nextListId,
+            summary = cleanName,
+            note = newNote.trim(),
+            sortOrder = nextSortOrder,
+            updatedAt = System.currentTimeMillis(),
         )
+        dao.upsertItem(updated)
+
+        if (nextListId != oldListId) {
+            roomIdForList(oldListId)?.let { oldRoomId ->
+                liveSync?.pushItemDeleteAsync(oldRoomId, itemId)
+            }
+        }
+        roomIdForList(nextListId)?.let { newRoomId ->
+            liveSync?.pushItemUpsertAsync(newRoomId, updated.toDomain())
+        }
     }
 
     suspend fun removeLearnedKey(itemKey: String) {
@@ -327,7 +399,13 @@ class CartSmartRepository(private val dao: CartSmartDao) {
     }
 
     suspend fun deleteItem(itemId: String) {
+        val existing = dao.getItemById(itemId)
         dao.deleteItem(itemId)
+        if (existing != null) {
+            roomIdForList(existing.listId)?.let { roomId ->
+                liveSync?.pushItemDeleteAsync(roomId, itemId)
+            }
+        }
     }
 
     suspend fun reorderItemsInCategory(orderedItemIds: List<String>) {
@@ -336,11 +414,17 @@ class CartSmartRepository(private val dao: CartSmartDao) {
         val existing = orderedItemIds.mapNotNull { allEntities[it] }
         if (existing.size < 2) return
 
+        val now = System.currentTimeMillis()
         val baseOrder = existing.minOf { it.sortOrder }
         val updated = existing.mapIndexed { idx, entity ->
-            entity.copy(sortOrder = baseOrder + idx)
+            entity.copy(sortOrder = baseOrder + idx, updatedAt = now)
         }
         dao.upsertItems(updated)
+        updated.groupBy { it.listId }.forEach { (listId, listItems) ->
+            roomIdForList(listId)?.let { roomId ->
+                liveSync?.pushItemsUpsertAsync(roomId, listItems.map { it.toDomain() })
+            }
+        }
     }
 
     suspend fun saveCategoryOrder(order: List<String>) {

@@ -56,9 +56,10 @@ private val DarkColors = darkColorScheme(
     surface = Color(0xFF131B21),
     onSurface = Color(0xFFEDF4F1),
     surfaceVariant = Color(0xFF1E2931),
-    onSurfaceVariant = Color(0xFF93A5AE),
+    onSurfaceVariant = Color(0xFFA9BAC3),
     outline = Color(0xFF2E3C46),
     error = Color(0xFFEF6C5B),
+    onError = Color.White,
 )
 
 fun parseHexColor(hex: String, fallback: Color = BrandEmerald): Color {

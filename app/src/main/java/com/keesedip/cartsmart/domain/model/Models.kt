@@ -20,7 +20,13 @@ data class ShoppingList(
     val icon: String = DEFAULT_LIST_ICON,
     val sortOrder: Int = 0,
     val createdAt: Long = 0L,
-)
+    val syncRoomId: String? = null,
+    val syncSecret: String? = null,
+    val syncOwnerUid: String? = null,
+) {
+    val isShared: Boolean
+        get() = !syncRoomId.isNullOrBlank() && !syncSecret.isNullOrBlank()
+}
 
 @Serializable
 data class ShoppingItem(

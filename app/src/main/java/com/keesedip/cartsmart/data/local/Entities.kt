@@ -18,6 +18,9 @@ data class ShoppingListEntity(
     val icon: String = DEFAULT_LIST_ICON,
     val sortOrder: Int = 0,
     val createdAt: Long = 0L,
+    val syncRoomId: String? = null,
+    val syncSecret: String? = null,
+    val syncOwnerUid: String? = null,
 ) {
     fun toDomain(): ShoppingList = ShoppingList(
         id = id,
@@ -25,6 +28,9 @@ data class ShoppingListEntity(
         icon = icon,
         sortOrder = sortOrder,
         createdAt = createdAt,
+        syncRoomId = syncRoomId,
+        syncSecret = syncSecret,
+        syncOwnerUid = syncOwnerUid,
     )
 
     companion object {
@@ -34,6 +40,9 @@ data class ShoppingListEntity(
             icon = list.icon,
             sortOrder = list.sortOrder,
             createdAt = list.createdAt,
+            syncRoomId = list.syncRoomId,
+            syncSecret = list.syncSecret,
+            syncOwnerUid = list.syncOwnerUid,
         )
     }
 }
