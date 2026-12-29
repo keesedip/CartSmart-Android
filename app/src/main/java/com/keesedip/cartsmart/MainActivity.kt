@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
@@ -25,6 +26,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.keesedip.cartsmart.ui.screens.SettingsScreen
@@ -157,20 +160,26 @@ private fun CartSmartRoot(
     ) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-        ) { innerPadding ->
-            val contentModifier = Modifier.padding(innerPadding)
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+            contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.padding(
+                        bottom = if (state.destination == AppDestination.LIST) 88.dp else 12.dp,
+                    ),
+                )
+            },
+        ) { _ ->
             when (state.destination) {
                 AppDestination.LIST -> ShoppingListScreen(
                     state = state,
                     viewModel = viewModel,
-                    modifier = contentModifier,
                 )
                 AppDestination.STORE_ROUTE -> StoreRouteScreen(
                     state = state,
                     viewModel = viewModel,
                     onBack = { viewModel.navigateTo(AppDestination.LIST) },
-                    modifier = contentModifier,
                 )
                 AppDestination.SETTINGS -> SettingsScreen(
                     state = state,
@@ -195,7 +204,6 @@ private fun CartSmartRoot(
                         importMergeMode = false
                         openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                     },
-                    modifier = contentModifier,
                 )
             }
         }

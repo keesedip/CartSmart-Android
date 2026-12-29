@@ -11,14 +11,16 @@ Entwickelt als eigenständige native Android-App auf Basis von [HA-CartSmart](ht
 
 ## Funktionen
 
+- **Liquid Bento Glass Design (Hell & Dunkel)** — moderne, halbtransparente Glas-Karten auf sanftem Mesh-Hintergrund, schwebende Such-/Eingabekapsel und ergonomisches **Einhand-Glas-Dock** ganz unten (optional Material You ab Android 12)
+- **Einzelne Produktsymbolbilder** — über 150 lokale Produktsymbole (🍎 Äpfel, 🍅 Tomaten, 🥛 Milch, 🥩 Hackfleisch, 🥖 Brot, 🫧 Spülmaschinentabs u. v. m.) in abgerundeten Glas-Kacheln neben jedem Artikel
+- **Drag & Drop innerhalb der Kategorien** — Produkte direkt am `⋮⋮`-Griff mit Haptic Feedback und sanfter Anhebe-Animation neu anordnen
 - **Automatische lokale Kategorisierung** — 17 Standardkategorien mit Icons, Farben und umfangreicher deutscher Wortliste (100 % lokal, keine KI/Cloud)
 - **Live-Kategorievorschau & Autovervollständigung** — erkannte Kategorie direkt beim Tippen sehen, bei Bedarf vorab ändern oder Vorschläge aus „Schon mal gekauft“ übernehmen
-- **Mengen-Badges & Artikelnotizen** — voran- und nachgestellte Mengen (`2 l Milch`, `500g Hackfleisch`, `Sahne 2x`, `1/2 Brot`) werden automatisch erkannt und als Badge dargestellt; optionale Notizen direkt pro Artikel
+- **Mengen-Badges & Artikelnotizen** — voran- und nachgestellte Mengen (`2 l Milch`, `500g Hackfleisch`, `Sahne 2x`, `1/2 Brot`) werden als saubere Pill rechts neben dem Artikel dargestellt; optionale Notizen direkt pro Artikel
 - **Lernfähige Zuordnung** — manuelle Kategoriewahl wird gemerkt und lässt sich jederzeit wieder auf die automatische Erkennung zurücksetzen
 - **Ladenweg & Kategorieverwaltung** — Reihenfolge für deinen Supermarkt sortieren (`▲`/`▼`), eigene Kategorien mit 18 Farben & 50 Emojis anlegen, Standardkategorien bearbeiten, ausblenden, wiederherstellen oder auf Standard zurücksetzen
-- **Einkaufswagen & Abschluss mit Rückgängig** — Fortschrittsbalken, einklappbare Kategorien, daumenfreundliche Zeilen, „Leeren“ und „Einkauf abschließen“ mit Rückgängig-Snackbar
+- **Einkaufswagen & Abschluss mit Rückgängig** — Fortschrittsbalken im Kopf-Badge, einklappbare Kategorien, daumenfreundliche Zeilen, „Wagen leeren“ und „Einkauf abschließen“ mit Rückgängig-Snackbar
 - **Offline-First & Offline-Sync (JSON)** — lokale Room-SQLite-Datenbank; Liste, Ladenweg & gelernte Kategorien jederzeit als `.json` teilen, sichern, geräteübergreifend **zusammenführen (Merge)** oder komplett wiederherstellen
-- **Material 3 Design** — Light & Dark Mode (System / Hell / Dunkel), optional Material You (Android 12+) und Kompaktansicht
 
 ---
 
