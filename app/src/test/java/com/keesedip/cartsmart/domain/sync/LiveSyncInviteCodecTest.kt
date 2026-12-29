@@ -15,18 +15,23 @@ class LiveSyncInviteCodecTest {
         assertEquals(16, invite.inviteSecret.length)
         assertTrue(invite.code.startsWith("CS-"))
         assertTrue(invite.deepLink.startsWith("cartsmart://join?r="))
+        assertTrue(invite.webLink.startsWith("https://keesedip.github.io/CartSmart-Android/join/?r="))
 
         val parsedFromCode = LiveSyncInviteCodec.parse(invite.code)
         assertEquals(invite, parsedFromCode)
 
         val parsedFromLink = LiveSyncInviteCodec.parse(invite.deepLink)
         assertEquals(invite, parsedFromLink)
+
+        val parsedFromWebLink = LiveSyncInviteCodec.parse(invite.webLink)
+        assertEquals(invite, parsedFromWebLink)
     }
 
     @Test
     fun parseExtractsInviteFromFullMessengerMessage() {
         val invite = LiveSyncInvite("K9M42XPQ", "7R3N5B8W4T6Y9H2M")
         val message = LiveSyncInviteCodec.buildMessengerShareText("Supermarkt", "🛒", invite)
+        assertTrue(message.contains("https://keesedip.github.io/CartSmart-Android/join/?r=K9M42XPQ&s=7R3N5B8W4T6Y9H2M"))
         val parsed = LiveSyncInviteCodec.parse(message)
         assertEquals(invite, parsed)
     }
@@ -37,6 +42,11 @@ class LiveSyncInviteCodecTest {
         assertNotNull(fromReversed)
         assertEquals("K9M42XPQ", fromReversed?.roomId)
         assertEquals("7R3N5B8W4T6Y9H2M", fromReversed?.inviteSecret)
+
+        val fromHttpsReversed = LiveSyncInviteCodec.parse(
+            "https://keesedip.github.io/CartSmart-Android/join?s=7R3N5B8W4T6Y9H2M&r=K9M42XPQ"
+        )
+        assertEquals(fromReversed, fromHttpsReversed)
 
         val fromBare = LiveSyncInviteCodec.parse("  K9M42XPQ-7R3N5B8W4T6Y9H2M  ")
         assertEquals(fromReversed, fromBare)
