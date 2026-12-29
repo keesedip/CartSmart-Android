@@ -330,6 +330,12 @@ class CartSmartViewModel(
         viewModelScope.launch { repository.deleteItem(itemId) }
     }
 
+    fun reorderItemsInCategory(orderedItemIds: List<String>) {
+        viewModelScope.launch {
+            repository.reorderItemsInCategory(orderedItemIds)
+        }
+    }
+
     fun moveItemInCategory(itemId: String, direction: Int, categoryItemIds: List<String>) {
         viewModelScope.launch {
             repository.moveItemWithinCategory(itemId, direction, categoryItemIds)

@@ -216,24 +216,28 @@ class CartSmartRepository(private val dao: CartSmartDao) {
         dao.deleteItem(itemId)
     }
 
+    suspend fun reorderItemsInCategory(orderedItemIds: List<String>) {
+        if (orderedItemIds.size < 2) return
+        val allEntities = dao.getAllItems().associateBy { it.id }
+        val existing = orderedItemIds.mapNotNull { allEntities[it] }
+        if (existing.size < 2) return
+
+        val baseOrder = existing.minOf { it.sortOrder }
+        val updated = existing.mapIndexed { idx, entity ->
+            entity.copy(sortOrder = baseOrder + idx)
+        }
+        dao.upsertItems(updated)
+    }
+
     suspend fun moveItemWithinCategory(itemId: String, direction: Int, categoryItemIds: List<String>) {
         val currentIdx = categoryItemIds.indexOf(itemId)
         val targetIdx = currentIdx + direction
         if (currentIdx < 0 || targetIdx !in categoryItemIds.indices) return
 
-        val allEntities = dao.getAllItems().associateBy { it.id }
-        val first = allEntities[categoryItemIds[currentIdx]] ?: return
-        val second = allEntities[categoryItemIds[targetIdx]] ?: return
-
-        val firstOrder = first.sortOrder
-        val secondOrder = if (second.sortOrder == firstOrder) firstOrder + direction else second.sortOrder
-
-        dao.upsertItems(
-            listOf(
-                first.copy(sortOrder = secondOrder),
-                second.copy(sortOrder = firstOrder),
-            )
-        )
+        val reordered = categoryItemIds.toMutableList()
+        val moved = reordered.removeAt(currentIdx)
+        reordered.add(targetIdx, moved)
+        reorderItemsInCategory(reordered)
     }
 
     suspend fun saveCategoryOrder(order: List<String>) {

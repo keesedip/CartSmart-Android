@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,27 +19,30 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material.icons.rounded.RemoveShoppingCart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,8 +50,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -60,7 +62,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -69,13 +74,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.keesedip.cartsmart.domain.classifier.ItemClassifier
+import com.keesedip.cartsmart.domain.classifier.ProductIconResolver
 import com.keesedip.cartsmart.domain.model.CategoryInfo
 import com.keesedip.cartsmart.domain.model.FALLBACK_CATEGORY
 import com.keesedip.cartsmart.domain.model.ShoppingItem
@@ -84,6 +102,13 @@ import com.keesedip.cartsmart.ui.state.CartSmartUiState
 import com.keesedip.cartsmart.ui.state.CartSmartViewModel
 import com.keesedip.cartsmart.ui.state.CategoryGroupUi
 import com.keesedip.cartsmart.ui.theme.BrandEmerald
+import com.keesedip.cartsmart.ui.theme.BrandEmeraldDeep
+import com.keesedip.cartsmart.ui.theme.LiquidGlassBackground
+import com.keesedip.cartsmart.ui.theme.LiquidGlassCard
+import com.keesedip.cartsmart.ui.theme.LiquidGlassPill
+import com.keesedip.cartsmart.ui.theme.LocalIsDarkTheme
+import com.keesedip.cartsmart.ui.theme.ProductIconTile
+import com.keesedip.cartsmart.ui.theme.glassBorderBrush
 import com.keesedip.cartsmart.ui.theme.parseHexColor
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -94,109 +119,132 @@ fun ShoppingListScreen(
     modifier: Modifier = Modifier,
 ) {
     val compact = state.settings.compactMode
+    val isDark = LocalIsDarkTheme.current
+    val inputFocusRequester = remember { FocusRequester() }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        // Header
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 1.dp,
-        ) {
+    LiquidGlassBackground(modifier = modifier) {
+        Box(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .fillMaxSize()
+                    .statusBarsPadding(),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                // Minimalist Liquid Bento Header
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
                         Text(
                             text = "Einkaufsliste",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.5).sp,
                         )
-                        Spacer(Modifier.height(4.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            StatusPill(
-                                text = if (state.openCount == 1) "1 Artikel" else "${state.openCount} Artikel",
-                                highlighted = false,
-                            )
-                            if (state.inCartCount > 0) {
-                                StatusPill(
-                                    text = "${state.inCartCount} im Wagen",
-                                    highlighted = true,
+
+                        // Floating Glass Progress Pill ("2 / 6 im Wagen")
+                        LiquidGlassCard(
+                            shape = RoundedCornerShape(99.dp),
+                            shadowElevation = if (isDark) 2.dp else 5.dp,
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                val summaryText = if (state.inCartCount > 0) {
+                                    "${state.inCartCount} / ${state.openCount} im Wagen"
+                                } else if (state.openCount == 1) {
+                                    "1 Artikel"
+                                } else {
+                                    "${state.openCount} Artikel"
+                                }
+                                Text(
+                                    text = summaryText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
+                                if (state.openCount > 0) {
+                                    val progress by animateFloatAsState(
+                                        targetValue = state.inCartCount.toFloat() / state.openCount.toFloat(),
+                                        label = "pill_progress",
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    LinearProgressIndicator(
+                                        progress = { progress },
+                                        modifier = Modifier
+                                            .width(96.dp)
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(99.dp)),
+                                        color = BrandEmerald,
+                                        trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                                    )
+                                }
                             }
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilledTonalIconButton(
-                            onClick = { viewModel.navigateTo(AppDestination.STORE_ROUTE) },
+                    Spacer(Modifier.height(12.dp))
+
+                    // Floating Liquid Glass Search & Quick-Add Capsule
+                    LiquidGlassCard(
+                        shape = RoundedCornerShape(99.dp),
+                        shadowElevation = if (isDark) 2.dp else 6.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.FormatListBulleted,
-                                contentDescription = "Ladenweg & Kategorien",
+                                imageVector = Icons.Default.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
                             )
-                        }
-                        FilledTonalIconButton(
-                            onClick = { viewModel.navigateTo(AppDestination.SETTINGS) },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Settings,
-                                contentDescription = "Einstellungen & Offline-Sync",
-                            )
-                        }
-                    }
-                }
+                            Spacer(Modifier.width(10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (state.queryText.isEmpty()) {
+                                    Text(
+                                        text = "Artikel hinzufügen…",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = state.queryText,
+                                    onValueChange = viewModel::onQueryChanged,
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    ),
+                                    cursorBrush = SolidColor(BrandEmerald),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(onDone = { viewModel.submitNewItem() }),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(inputFocusRequester),
+                                )
+                            }
 
-                AnimatedVisibility(visible = state.openCount > 0 && state.inCartCount > 0) {
-                    val progress by animateFloatAsState(
-                        targetValue = if (state.openCount > 0) {
-                            state.inCartCount.toFloat() / state.openCount.toFloat()
-                        } else {
-                            0f
-                        },
-                        label = "cart_progress",
-                    )
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp)
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(99.dp)),
-                        color = BrandEmerald,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    )
-                }
-
-                Spacer(Modifier.height(12.dp))
-
-                // Quick-Add Bar
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = state.queryText,
-                        onValueChange = viewModel::onQueryChanged,
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        placeholder = { Text("z. B. 2 l Milch") },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { viewModel.submitNewItem() }),
-                        trailingIcon = state.previewCategory?.let { cat ->
-                            {
+                            // Live Category Preview Pill (tappable to override category before adding)
+                            state.previewCategory?.let { cat ->
                                 val catColor = parseHexColor(cat.colorHex)
-                                Surface(
+                                LiquidGlassPill(
                                     onClick = viewModel::toggleQuickCategoryPicker,
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = catColor.copy(alpha = 0.16f),
+                                    accentTint = catColor,
                                     modifier = Modifier.padding(end = 6.dp),
                                 ) {
                                     Text(
@@ -205,239 +253,276 @@ fun ShoppingListScreen(
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                     )
                                 }
                             }
-                        },
-                    )
-                    Button(
-                        onClick = { viewModel.submitNewItem() },
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(0.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandEmerald),
-                        modifier = Modifier.size(54.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "Artikel hinzufügen",
-                        )
-                    }
-                }
 
-                // Quick category override picker
-                AnimatedVisibility(visible = state.showQuickCategoryPicker && state.queryText.isNotBlank()) {
-                    FlowRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        val activeId = state.previewCategory?.id
-                        state.orderedCategories.forEach { cat ->
-                            FilterChip(
-                                selected = cat.id == activeId,
-                                onClick = { viewModel.selectQuickCategoryOverride(cat.id) },
-                                label = {
-                                    Text(
-                                        text = "${cat.icon} ${cat.name}",
-                                        style = MaterialTheme.typography.labelMedium,
+                            // Circular Emerald Add Button
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .shadow(4.dp, CircleShape, ambientColor = BrandEmerald, spotColor = BrandEmerald)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.linearGradient(listOf(BrandEmerald, BrandEmeraldDeep))
                                     )
-                                },
-                            )
-                        }
-                    }
-                }
-
-                // Autocomplete suggestions
-                AnimatedVisibility(visible = state.suggestions.isNotEmpty()) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        tonalElevation = 3.dp,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    ) {
-                        Column {
-                            state.suggestions.forEachIndexed { idx, suggestion ->
-                                if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { viewModel.submitNewItem(suggestion.item.summary) }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = suggestion.item.summary,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        text = "${suggestion.category.icon} ${suggestion.category.name}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                                    .clickable { viewModel.submitNewItem() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "Artikel hinzufügen",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp),
+                                )
                             }
                         }
                     }
-                }
-            }
-        }
 
-        // Main Scrollable List
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(
-                horizontal = 14.dp,
-                vertical = if (compact) 8.dp else 12.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
-        ) {
-            if (state.groups.isEmpty()) {
-                item(key = "empty") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 36.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(text = "🛒", style = MaterialTheme.typography.displaySmall)
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "Alles erledigt!",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Füge oben einen Artikel hinzu oder wähle aus „Schon mal gekauft“.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            } else {
-                items(
-                    items = state.groups,
-                    key = { it.category.id },
-                ) { group ->
-                    CategoryGroupCard(
-                        group = group,
-                        compact = compact,
-                        tapRowToCheck = state.settings.tapRowToCheck,
-                        highlightedItemId = state.highlightedItemId,
-                        onToggleCollapsed = { viewModel.toggleGroupCollapsed(group.category.id) },
-                        onToggleCart = viewModel::toggleCart,
-                        onEditItem = viewModel::openEditItem,
-                        onMoveItem = { itemId, dir ->
-                            val openIds = group.items.filter { !it.inCart }.map { it.id }
-                            viewModel.moveItemInCategory(itemId, dir, openIds)
-                        },
-                    )
-                }
-            }
-
-            // Checkout Bar
-            if (state.inCartCount > 0) {
-                item(key = "checkout_bar") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Button(
-                            onClick = viewModel::checkoutInCart,
+                    // Quick category override chips
+                    AnimatedVisibility(visible = state.showQuickCategoryPicker && state.queryText.isNotBlank()) {
+                        LiquidGlassCard(
+                            shape = RoundedCornerShape(18.dp),
                             modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = BrandEmerald),
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.ShoppingCart,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Einkauf abschließen (${state.inCartCount})",
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        FilledTonalButton(
-                            onClick = viewModel::clearCart,
-                            modifier = Modifier.height(48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                        ) {
-                            Text("Leeren", fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-            }
-
-            // Recently Bought ("Schon mal gekauft")
-            if (state.settings.showHistory && state.recentHistory.isNotEmpty()) {
-                item(key = "history") {
-                    Column(modifier = Modifier.padding(top = 6.dp, bottom = 16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "SCHON MAL GEKAUFT",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            if (state.recentHistory.size > 10) {
-                                TextButton(onClick = viewModel::toggleShowAllHistory) {
-                                    Text(
-                                        text = if (state.showAllHistory) {
-                                            "Weniger"
-                                        } else {
-                                            "Alle (${state.recentHistory.size})"
+                            FlowRow(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                val activeId = state.previewCategory?.id
+                                state.orderedCategories.forEach { cat ->
+                                    FilterChip(
+                                        selected = cat.id == activeId,
+                                        onClick = { viewModel.selectQuickCategoryOverride(cat.id) },
+                                        label = {
+                                            Text(
+                                                text = "${cat.icon} ${cat.name}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                            )
                                         },
                                     )
                                 }
                             }
                         }
-                        Spacer(Modifier.height(6.dp))
-                        val visibleHistory = if (state.showAllHistory) {
-                            state.recentHistory
-                        } else {
-                            state.recentHistory.take(10)
-                        }
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                    }
+
+                    // Live autocomplete suggestions
+                    AnimatedVisibility(visible = state.suggestions.isNotEmpty()) {
+                        LiquidGlassCard(
+                            shape = RoundedCornerShape(18.dp),
+                            elevated = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
                         ) {
-                            visibleHistory.forEach { item ->
-                                Surface(
-                                    onClick = { viewModel.submitNewItem(item.summary) },
-                                    shape = RoundedCornerShape(99.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                            Column {
+                                state.suggestions.forEachIndexed { idx, suggestion ->
+                                    if (idx > 0) {
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                                            modifier = Modifier.padding(horizontal = 12.dp),
+                                        )
+                                    }
+                                    val productIcon = remember(suggestion.item.summary, suggestion.category.icon) {
+                                        ProductIconResolver.resolveIcon(
+                                            suggestion.item.summary,
+                                            suggestion.category.icon,
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { viewModel.submitNewItem(suggestion.item.summary) }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(text = productIcon, fontSize = 18.sp)
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            text = suggestion.item.summary,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = suggestion.category.name,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Bento Category Modules & History
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(
+                        start = 14.dp,
+                        end = 14.dp,
+                        top = 4.dp,
+                        bottom = 112.dp, // Clearance for floating thumb dock
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp),
+                ) {
+                    if (state.groups.isEmpty()) {
+                        item(key = "empty") {
+                            LiquidGlassCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 12.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 36.dp, horizontal = 20.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(text = "🛒", fontSize = 40.sp)
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(
+                                        text = "Alles erledigt!",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "Füge oben einen Artikel hinzu oder wähle aus „Schon mal gekauft“.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        items(
+                            items = state.groups,
+                            key = { it.category.id },
+                        ) { group ->
+                            BentoGlassCategoryCard(
+                                group = group,
+                                compact = compact,
+                                tapRowToCheck = state.settings.tapRowToCheck,
+                                highlightedItemId = state.highlightedItemId,
+                                onToggleCollapsed = { viewModel.toggleGroupCollapsed(group.category.id) },
+                                onToggleCart = viewModel::toggleCart,
+                                onEditItem = viewModel::openEditItem,
+                                onReorderItems = viewModel::reorderItemsInCategory,
+                            )
+                        }
+                    }
+
+                    // Clear-cart subtle pill when items are in cart
+                    if (state.inCartCount > 0) {
+                        item(key = "clear_cart_row") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                LiquidGlassPill(onClick = viewModel::clearCart) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.RemoveShoppingCart,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = "Wagen leeren",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // "Schon mal gekauft" glass chips
+                    if (state.settings.showHistory && state.recentHistory.isNotEmpty()) {
+                        item(key = "history") {
+                            Column(modifier = Modifier.padding(top = 4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Text(
-                                        text = "＋ ${item.summary}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        text = "Schon mal gekauft",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(start = 4.dp),
                                     )
+                                    if (state.recentHistory.size > 10) {
+                                        TextButton(
+                                            onClick = viewModel::toggleShowAllHistory,
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        ) {
+                                            Text(
+                                                text = if (state.showAllHistory) {
+                                                    "Weniger"
+                                                } else {
+                                                    "Alle (${state.recentHistory.size})"
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                val visibleHistory = if (state.showAllHistory) {
+                                    state.recentHistory
+                                } else {
+                                    state.recentHistory.take(10)
+                                }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    visibleHistory.forEach { item ->
+                                        val icon = remember(item.summary) {
+                                            ProductIconResolver.resolveIcon(item.summary, "＋")
+                                        }
+                                        LiquidGlassPill(
+                                            onClick = { viewModel.submitNewItem(item.summary) },
+                                        ) {
+                                            Text(
+                                                text = "$icon ${item.summary}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Medium,
+                                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+
+            // Floating One-Handed Liquid Glass Bottom Thumb Dock
+            LiquidBottomThumbDock(
+                inCartCount = state.inCartCount,
+                openCount = state.openCount,
+                onOpenStoreRoute = { viewModel.navigateTo(AppDestination.STORE_ROUTE) },
+                onCheckout = viewModel::checkoutInCart,
+                onFocusAdd = { inputFocusRequester.requestFocus() },
+                onOpenSettings = { viewModel.navigateTo(AppDestination.SETTINGS) },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
     }
 
@@ -457,31 +542,158 @@ fun ShoppingListScreen(
 }
 
 @Composable
-private fun StatusPill(text: String, highlighted: Boolean) {
-    Surface(
-        shape = RoundedCornerShape(99.dp),
-        color = if (highlighted) {
-            BrandEmerald.copy(alpha = 0.16f)
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
-        },
+private fun LiquidBottomThumbDock(
+    inCartCount: Int,
+    openCount: Int,
+    onOpenStoreRoute: () -> Unit,
+    onCheckout: () -> Unit,
+    onFocusAdd: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isDark = LocalIsDarkTheme.current
+    val dockShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    val dockBg = if (isDark) {
+        Color(0xFF131D24).copy(alpha = 0.88f)
+    } else {
+        Color.White.copy(alpha = 0.82f)
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 16.dp,
+                shape = dockShape,
+                ambientColor = if (isDark) Color.Black else Color(0xFF1B3B2B).copy(alpha = 0.16f),
+                spotColor = if (isDark) Color.Black else Color(0xFF1B3B2B).copy(alpha = 0.16f),
+            )
+            .clip(dockShape)
+            .background(dockBg)
+            .border(1.dp, glassBorderBrush(isDark = isDark), dockShape)
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = if (highlighted) {
-                MaterialTheme.colorScheme.primary
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            DockIconAction(
+                icon = Icons.Outlined.LocationOn,
+                label = "Ladenweg",
+                onClick = onOpenStoreRoute,
+                modifier = Modifier.width(78.dp),
+            )
+
+            if (inCartCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp)
+                        .height(48.dp)
+                        .shadow(
+                            elevation = 8.dp,
+                            shape = RoundedCornerShape(99.dp),
+                            ambientColor = BrandEmerald,
+                            spotColor = BrandEmerald,
+                        )
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(Brush.horizontalGradient(listOf(BrandEmerald, BrandEmeraldDeep)))
+                        .clickable(onClick = onCheckout),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ShoppingCart,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Einkauf abschließen ($inCartCount)",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                LiquidGlassPill(
+                    onClick = onFocusAdd,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp)
+                        .height(44.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            tint = BrandEmerald,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = if (openCount == 0) "Neuen Artikel anlegen" else "Artikel hinzufügen",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+
+            DockIconAction(
+                icon = Icons.Outlined.Settings,
+                label = "Optionen",
+                onClick = onOpenSettings,
+                modifier = Modifier.width(78.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DockIconAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
         )
     }
 }
 
 @Composable
-private fun CategoryGroupCard(
+private fun BentoGlassCategoryCard(
     group: CategoryGroupUi,
     compact: Boolean,
     tapRowToCheck: Boolean,
@@ -489,98 +701,201 @@ private fun CategoryGroupCard(
     onToggleCollapsed: () -> Unit,
     onToggleCart: (String) -> Unit,
     onEditItem: (String) -> Unit,
-    onMoveItem: (String, Int) -> Unit,
+    onReorderItems: (List<String>) -> Unit,
 ) {
     val catColor = parseHexColor(group.category.colorHex)
+    val haptics = LocalHapticFeedback.current
     val chevronRotation by animateFloatAsState(
         targetValue = if (group.isCollapsed) -90f else 0f,
         label = "chevron",
     )
-    val openUnchecked = group.items.filter { !it.inCart }
 
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, catColor.copy(alpha = 0.24f)),
+    val uncheckedSource = remember(group.items) { group.items.filter { !it.inCart } }
+    val checkedSource = remember(group.items) { group.items.filter { it.inCart } }
+
+    var localUnchecked by remember(group.category.id) { mutableStateOf(uncheckedSource) }
+    var draggingItemId by remember(group.category.id) { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember(group.category.id) { mutableFloatStateOf(0f) }
+    val rowHeights = remember(group.category.id) { mutableStateMapOf<String, Float>() }
+
+    LaunchedEffect(uncheckedSource, draggingItemId) {
+        if (draggingItemId == null) {
+            localUnchecked = uncheckedSource
+        }
+    }
+
+    LiquidGlassCard(
+        shape = RoundedCornerShape(24.dp),
+        accentTint = catColor,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(catColor.copy(alpha = 0.06f)),
-        ) {
-            // Left color accent bar
-            Box(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Category Header
+            Row(
                 modifier = Modifier
-                    .width(5.dp)
-                    .heightIn(min = 44.dp)
-                    .background(catColor),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                // Header
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleCollapsed)
+                    .padding(
+                        start = 16.dp,
+                        end = 14.dp,
+                        top = if (compact) 10.dp else 13.dp,
+                        bottom = if (compact) 6.dp else 8.dp,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onToggleCollapsed)
-                        .padding(horizontal = 12.dp, vertical = if (compact) 7.dp else 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 4.dp, height = 18.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(catColor),
+                    )
                     Text(
-                        text = "${group.category.icon} ${group.category.name}",
+                        text = group.category.name,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val badge = if (group.inCartCount > 0) {
-                            "${group.inCartCount}/${group.items.size}"
-                        } else {
-                            "${group.items.size}"
-                        }
-                        Text(
-                            text = badge,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(Modifier.width(2.dp))
-                        Icon(
-                            imageVector = Icons.Default.ExpandMore,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .rotate(chevronRotation),
-                        )
-                    }
                 }
 
-                AnimatedVisibility(visible = !group.isCollapsed) {
-                    Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
-                        group.items.forEachIndexed { idx, item ->
-                            if (idx > 0) {
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                                    modifier = Modifier.padding(horizontal = 6.dp),
-                                )
-                            }
-                            val uncheckedIdx = openUnchecked.indexOfFirst { it.id == item.id }
-                            ShoppingItemRow(
-                                item = item,
-                                catColor = catColor,
-                                compact = compact,
-                                tapRowToCheck = tapRowToCheck,
-                                isHighlighted = item.id == highlightedItemId,
-                                canMoveUp = !item.inCart && uncheckedIdx > 0,
-                                canMoveDown = !item.inCart && uncheckedIdx >= 0 && uncheckedIdx < openUnchecked.lastIndex,
-                                onToggleCart = { onToggleCart(item.id) },
-                                onEdit = { onEditItem(item.id) },
-                                onMoveUp = { onMoveItem(item.id, -1) },
-                                onMoveDown = { onMoveItem(item.id, 1) },
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val badge = if (group.inCartCount > 0) {
+                        "${group.inCartCount}/${group.items.size}"
+                    } else {
+                        "${group.items.size}"
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(99.dp),
+                        color = catColor.copy(alpha = 0.16f),
+                    ) {
+                        Text(
+                            text = badge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .rotate(chevronRotation),
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = !group.isCollapsed) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 8.dp, end = 8.dp, bottom = 10.dp),
+                ) {
+                    // Draggable unchecked items
+                    localUnchecked.forEachIndexed { idx, item ->
+                        if (idx > 0 && draggingItemId != item.id) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f),
+                                modifier = Modifier.padding(horizontal = 12.dp),
                             )
                         }
-                        Spacer(Modifier.height(4.dp))
+                        val isDragging = draggingItemId == item.id
+                        BentoProductRow(
+                            item = item,
+                            categoryIcon = group.category.icon,
+                            catColor = catColor,
+                            compact = compact,
+                            tapRowToCheck = tapRowToCheck,
+                            isHighlighted = item.id == highlightedItemId,
+                            isDragging = isDragging,
+                            dragOffsetY = if (isDragging) dragOffsetY else 0f,
+                            showDragHandle = localUnchecked.size > 1,
+                            onMeasuredHeight = { h -> rowHeights[item.id] = h },
+                            onToggleCart = { onToggleCart(item.id) },
+                            onEdit = { onEditItem(item.id) },
+                            onDragStart = {
+                                draggingItemId = item.id
+                                dragOffsetY = 0f
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            },
+                            onDragDelta = { delta ->
+                                if (draggingItemId != item.id) return@BentoProductRow
+                                dragOffsetY += delta
+                                val curIdx = localUnchecked.indexOfFirst { it.id == item.id }
+                                if (curIdx < 0) return@BentoProductRow
+
+                                if (dragOffsetY > 0f && curIdx < localUnchecked.lastIndex) {
+                                    val nextId = localUnchecked[curIdx + 1].id
+                                    val threshold = (rowHeights[nextId] ?: 140f) * 0.5f
+                                    if (dragOffsetY > threshold) {
+                                        val mutable = localUnchecked.toMutableList()
+                                        val moved = mutable.removeAt(curIdx)
+                                        mutable.add(curIdx + 1, moved)
+                                        localUnchecked = mutable
+                                        dragOffsetY -= (rowHeights[nextId] ?: 140f)
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                } else if (dragOffsetY < 0f && curIdx > 0) {
+                                    val prevId = localUnchecked[curIdx - 1].id
+                                    val threshold = (rowHeights[prevId] ?: 140f) * 0.5f
+                                    if (-dragOffsetY > threshold) {
+                                        val mutable = localUnchecked.toMutableList()
+                                        val moved = mutable.removeAt(curIdx)
+                                        mutable.add(curIdx - 1, moved)
+                                        localUnchecked = mutable
+                                        dragOffsetY += (rowHeights[prevId] ?: 140f)
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                }
+                            },
+                            onDragEnd = {
+                                if (draggingItemId == item.id) {
+                                    val finalIds = localUnchecked.map { it.id }
+                                    draggingItemId = null
+                                    dragOffsetY = 0f
+                                    onReorderItems(finalIds)
+                                }
+                            },
+                        )
+                    }
+
+                    // Checked (in-cart) items below
+                    checkedSource.forEachIndexed { idx, item ->
+                        if (idx > 0 || localUnchecked.isNotEmpty()) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.24f),
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                            )
+                        }
+                        BentoProductRow(
+                            item = item,
+                            categoryIcon = group.category.icon,
+                            catColor = catColor,
+                            compact = compact,
+                            tapRowToCheck = tapRowToCheck,
+                            isHighlighted = item.id == highlightedItemId,
+                            isDragging = false,
+                            dragOffsetY = 0f,
+                            showDragHandle = false,
+                            onMeasuredHeight = {},
+                            onToggleCart = { onToggleCart(item.id) },
+                            onEdit = { onEditItem(item.id) },
+                            onDragStart = {},
+                            onDragDelta = {},
+                            onDragEnd = {},
+                        )
                     }
                 }
             }
@@ -589,137 +904,207 @@ private fun CategoryGroupCard(
 }
 
 @Composable
-private fun ShoppingItemRow(
+private fun BentoProductRow(
     item: ShoppingItem,
+    categoryIcon: String,
     catColor: Color,
     compact: Boolean,
     tapRowToCheck: Boolean,
     isHighlighted: Boolean,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
+    isDragging: Boolean,
+    dragOffsetY: Float,
+    showDragHandle: Boolean,
+    onMeasuredHeight: (Float) -> Unit,
     onToggleCart: () -> Unit,
     onEdit: () -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
+    onDragStart: () -> Unit,
+    onDragDelta: (Float) -> Unit,
+    onDragEnd: () -> Unit,
 ) {
     val parsed = remember(item.summary) { ItemClassifier.parseQuantity(item.summary) }
-    val rowBg by animateColorAsState(
+    val productIcon = remember(item.summary, categoryIcon) {
+        ProductIconResolver.resolveIcon(item.summary, categoryIcon)
+    }
+    val flashBg by animateColorAsState(
         targetValue = if (isHighlighted) BrandEmerald.copy(alpha = 0.22f) else Color.Transparent,
-        label = "row_flash",
+        label = "flash",
+    )
+    val dragScale by animateFloatAsState(
+        targetValue = if (isDragging) 1.02f else 1f,
+        label = "drag_scale",
     )
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(rowBg)
-            .then(if (tapRowToCheck) Modifier.clickable(onClick = onToggleCart) else Modifier)
-            .alpha(if (item.inCart) 0.55f else 1f)
-            .padding(horizontal = 4.dp, vertical = if (compact) 4.dp else 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // Check circle button
-        Box(
+    val rowContent: @Composable () -> Unit = {
+        Row(
             modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onToggleCart),
-            contentAlignment = Alignment.Center,
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(flashBg)
+                .then(
+                    if (tapRowToCheck && !isDragging) {
+                        Modifier.clickable(onClick = onToggleCart)
+                    } else {
+                        Modifier
+                    }
+                )
+                .alpha(if (item.inCart) 0.56f else 1f)
+                .padding(horizontal = 6.dp, vertical = if (compact) 6.dp else 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
+            // Check Circle
             Box(
                 modifier = Modifier
-                    .size(23.dp)
+                    .size(34.dp)
                     .clip(CircleShape)
-                    .background(if (item.inCart) BrandEmerald else Color.Transparent)
-                    .border(
-                        width = 2.dp,
-                        color = if (item.inCart) BrandEmerald else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
-                        shape = CircleShape,
-                    ),
+                    .clickable(onClick = onToggleCart),
                 contentAlignment = Alignment.Center,
             ) {
-                if (item.inCart) {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = "Im Wagen",
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 4.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (parsed.quantity.isNotEmpty()) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = catColor.copy(alpha = 0.18f),
-                    ) {
-                        Text(
-                            text = parsed.quantity,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                Box(
+                    modifier = Modifier
+                        .size(23.dp)
+                        .clip(CircleShape)
+                        .background(if (item.inCart) BrandEmerald else Color.Transparent)
+                        .border(
+                            width = 2.dp,
+                            color = if (item.inCart) {
+                                BrandEmerald
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.30f)
+                            },
+                            shape = CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (item.inCart) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Im Wagen",
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp),
                         )
                     }
                 }
+            }
+
+            Spacer(Modifier.width(6.dp))
+
+            // Individual Product Symbol Glass Tile
+            ProductIconTile(
+                icon = productIcon,
+                accentColor = catColor,
+                size = if (compact) 36.dp else 40.dp,
+            )
+
+            Spacer(Modifier.width(10.dp))
+
+            // Name & Note
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = parsed.name.ifEmpty { item.summary },
                     style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
                     textDecoration = if (item.inCart) TextDecoration.LineThrough else TextDecoration.None,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (item.note.isNotBlank()) {
+                    Text(
+                        text = item.note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            if (item.note.isNotBlank()) {
-                Text(
-                    text = item.note,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+
+            // Right-aligned Quantity Pill (Mockup 3 style)
+            if (parsed.quantity.isNotEmpty()) {
+                Spacer(Modifier.width(6.dp))
+                LiquidGlassPill {
+                    Text(
+                        text = parsed.quantity,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    )
+                }
+            }
+
+            // Subtle Edit Button
+            IconButton(
+                onClick = onEdit,
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Edit,
+                    contentDescription = "Bearbeiten",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    modifier = Modifier.size(17.dp),
                 )
             }
-        }
 
-        if (canMoveUp || canMoveDown) {
-            if (canMoveUp) {
-                IconButton(onClick = onMoveUp, modifier = Modifier.size(32.dp)) {
+            // 6-Dot Drag & Drop Grip Handle
+            if (showDragHandle) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 32.dp, height = 38.dp)
+                        .pointerInput(item.id) {
+                            detectVerticalDragGestures(
+                                onDragStart = { onDragStart() },
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    onDragDelta(dragAmount)
+                                },
+                                onDragEnd = { onDragEnd() },
+                                onDragCancel = { onDragEnd() },
+                            )
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
-                        imageVector = Icons.Default.KeyboardArrowUp,
-                        contentDescription = "Nach oben",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
+                        imageVector = Icons.Rounded.DragIndicator,
+                        contentDescription = "Ziehen zum Sortieren",
+                        tint = if (isDragging) {
+                            BrandEmerald
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f)
+                        },
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
-            if (canMoveDown) {
-                IconButton(onClick = onMoveDown, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.KeyboardArrowDown,
-                        contentDescription = "Nach unten",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .zIndex(if (isDragging) 10f else 0f)
+            .onGloballyPositioned { coords ->
+                if (!isDragging && coords.size.height > 0) {
+                    onMeasuredHeight(coords.size.height.toFloat())
                 }
             }
-        }
-
-        IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
-            Icon(
-                imageVector = Icons.Default.Edit,
-                contentDescription = "Bearbeiten",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-            )
+            .graphicsLayer {
+                translationY = dragOffsetY
+                scaleX = dragScale
+                scaleY = dragScale
+                rotationZ = if (isDragging) -0.45f else 0f
+            },
+    ) {
+        if (isDragging) {
+            LiquidGlassCard(
+                shape = RoundedCornerShape(18.dp),
+                accentTint = catColor,
+                elevated = true,
+                shadowElevation = 16.dp,
+            ) {
+                rowContent()
+            }
+        } else {
+            rowContent()
         }
     }
 }
@@ -751,9 +1136,25 @@ private fun EditItemDialog(
         ?: categories.firstOrNull { it.id == FALLBACK_CATEGORY }
         ?: categories.first()
 
+    val previewIcon = remember(name, selectedCat.icon) {
+        ProductIconResolver.resolveIcon(name, selectedCat.icon)
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Artikel bearbeiten") },
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                ProductIconTile(
+                    icon = previewIcon,
+                    accentColor = parseHexColor(selectedCat.colorHex),
+                    size = 38.dp,
+                )
+                Text("Artikel bearbeiten")
+            }
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
