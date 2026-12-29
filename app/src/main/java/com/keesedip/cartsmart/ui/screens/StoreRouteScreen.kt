@@ -46,8 +46,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,7 +74,9 @@ import com.keesedip.cartsmart.ui.theme.LiquidGlassBackground
 import com.keesedip.cartsmart.ui.theme.LiquidGlassCard
 import com.keesedip.cartsmart.ui.theme.LiquidGlassPill
 import com.keesedip.cartsmart.ui.theme.ProductIconTile
+import com.keesedip.cartsmart.ui.theme.instantReorderColumn
 import com.keesedip.cartsmart.ui.theme.parseHexColor
+import com.keesedip.cartsmart.ui.theme.rememberInstantReorderState
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -86,6 +87,7 @@ fun StoreRouteScreen(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
     var editingCategory by remember { mutableStateOf<CategoryInfo?>(null) }
     var nameInput by remember { mutableStateOf("") }
     var iconInput by remember { mutableStateOf("🏷️") }
@@ -94,12 +96,11 @@ fun StoreRouteScreen(
     var pendingDelete by remember { mutableStateOf<CategoryInfo?>(null) }
 
     var localCategories by remember { mutableStateOf(state.orderedCategories) }
-    var draggingCatId by remember { mutableStateOf<String?>(null) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    val rowHeights = remember { mutableStateMapOf<String, Float>() }
+    val reorderState = rememberInstantReorderState("store_route")
+    val gapPx = with(density) { 8.dp.toPx() }
 
-    LaunchedEffect(state.orderedCategories, draggingCatId) {
-        if (draggingCatId == null) {
+    LaunchedEffect(state.orderedCategories, reorderState.draggingId) {
+        if (reorderState.draggingId == null) {
             localCategories = state.orderedCategories
         }
     }
@@ -162,6 +163,7 @@ fun StoreRouteScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .navigationBarsPadding(),
+                userScrollEnabled = reorderState.draggingId == null,
                 contentPadding = PaddingValues(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -327,11 +329,58 @@ fun StoreRouteScreen(
                 item(key = "route_draggable_list") {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .instantReorderColumn(
+                                state = reorderState,
+                                onDragStart = { catId ->
+                                    reorderState.draggingId = catId
+                                    reorderState.dragOffsetY = 0f
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                },
+                                onDragDelta = { catId, delta ->
+                                    if (reorderState.draggingId != catId) return@instantReorderColumn
+                                    reorderState.dragOffsetY += delta
+                                    val curIdx = localCategories.indexOfFirst { it.id == catId }
+                                    if (curIdx < 0) return@instantReorderColumn
+
+                                    if (reorderState.dragOffsetY > 0f && curIdx < localCategories.lastIndex) {
+                                        val nextId = localCategories[curIdx + 1].id
+                                        val step = (reorderState.rowHeights[nextId] ?: 140f) + gapPx
+                                        if (reorderState.dragOffsetY > step * 0.5f) {
+                                            val mutable = localCategories.toMutableList()
+                                            val moved = mutable.removeAt(curIdx)
+                                            mutable.add(curIdx + 1, moved)
+                                            localCategories = mutable
+                                            reorderState.dragOffsetY -= step
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    } else if (reorderState.dragOffsetY < 0f && curIdx > 0) {
+                                        val prevId = localCategories[curIdx - 1].id
+                                        val step = (reorderState.rowHeights[prevId] ?: 140f) + gapPx
+                                        if (-reorderState.dragOffsetY > step * 0.5f) {
+                                            val mutable = localCategories.toMutableList()
+                                            val moved = mutable.removeAt(curIdx)
+                                            mutable.add(curIdx - 1, moved)
+                                            localCategories = mutable
+                                            reorderState.dragOffsetY += step
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    }
+                                },
+                                onDragEnd = { catId ->
+                                    if (reorderState.draggingId == catId) {
+                                        val finalOrder = localCategories.map { it.id }
+                                        reorderState.draggingId = null
+                                        reorderState.dragOffsetY = 0f
+                                        viewModel.saveCategoryOrder(finalOrder)
+                                    }
+                                },
+                            ),
                     ) {
                         localCategories.forEachIndexed { index, cat ->
                             key(cat.id) {
-                                val isDragging = draggingCatId == cat.id
+                                val isDragging = reorderState.draggingId == cat.id
                                 val catColor = parseHexColor(cat.colorHex)
                                 val dragScale by animateFloatAsState(
                                     targetValue = if (isDragging) 1.02f else 1f,
@@ -343,12 +392,12 @@ fun StoreRouteScreen(
                                         .fillMaxWidth()
                                         .zIndex(if (isDragging) 10f else 0f)
                                         .onGloballyPositioned { coords ->
-                                            if (!isDragging && coords.size.height > 0) {
-                                                rowHeights[cat.id] = coords.size.height.toFloat()
+                                            if (reorderState.draggingId == null && coords.size.height > 0) {
+                                                reorderState.rowHeights[cat.id] = coords.size.height.toFloat()
                                             }
                                         }
                                         .graphicsLayer {
-                                            translationY = if (isDragging) dragOffsetY else 0f
+                                            translationY = if (isDragging) reorderState.dragOffsetY else 0f
                                             scaleX = dragScale
                                             scaleY = dragScale
                                         },
@@ -367,51 +416,9 @@ fun StoreRouteScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             InstantDragGrip(
-                                                itemKey = cat.id,
+                                                itemId = cat.id,
                                                 isDragging = isDragging,
-                                                onDragStart = {
-                                                    draggingCatId = cat.id
-                                                    dragOffsetY = 0f
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                },
-                                                onDragDelta = { delta ->
-                                                    if (draggingCatId != cat.id) return@InstantDragGrip
-                                                    dragOffsetY += delta
-                                                    val curIdx = localCategories.indexOfFirst { it.id == cat.id }
-                                                    if (curIdx < 0) return@InstantDragGrip
-
-                                                    if (dragOffsetY > 0f && curIdx < localCategories.lastIndex) {
-                                                        val nextId = localCategories[curIdx + 1].id
-                                                        val step = (rowHeights[nextId] ?: 140f) + 20f
-                                                        if (dragOffsetY > step * 0.5f) {
-                                                            val mutable = localCategories.toMutableList()
-                                                            val moved = mutable.removeAt(curIdx)
-                                                            mutable.add(curIdx + 1, moved)
-                                                            localCategories = mutable
-                                                            dragOffsetY -= step
-                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        }
-                                                    } else if (dragOffsetY < 0f && curIdx > 0) {
-                                                        val prevId = localCategories[curIdx - 1].id
-                                                        val step = (rowHeights[prevId] ?: 140f) + 20f
-                                                        if (-dragOffsetY > step * 0.5f) {
-                                                            val mutable = localCategories.toMutableList()
-                                                            val moved = mutable.removeAt(curIdx)
-                                                            mutable.add(curIdx - 1, moved)
-                                                            localCategories = mutable
-                                                            dragOffsetY += step
-                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        }
-                                                    }
-                                                },
-                                                onDragEnd = {
-                                                    if (draggingCatId == cat.id) {
-                                                        val finalOrder = localCategories.map { it.id }
-                                                        draggingCatId = null
-                                                        dragOffsetY = 0f
-                                                        viewModel.saveCategoryOrder(finalOrder)
-                                                    }
-                                                },
+                                                reorderState = reorderState,
                                             )
 
                                             Text(

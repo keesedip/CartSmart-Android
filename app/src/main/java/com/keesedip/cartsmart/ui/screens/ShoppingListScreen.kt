@@ -68,11 +68,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -113,13 +112,17 @@ import com.keesedip.cartsmart.ui.theme.BrandAmber
 import com.keesedip.cartsmart.ui.theme.BrandEmerald
 import com.keesedip.cartsmart.ui.theme.BrandEmeraldDeep
 import com.keesedip.cartsmart.ui.theme.InstantDragGrip
+import com.keesedip.cartsmart.ui.theme.InstantReorderState
 import com.keesedip.cartsmart.ui.theme.LiquidGlassBackground
 import com.keesedip.cartsmart.ui.theme.LiquidGlassCard
 import com.keesedip.cartsmart.ui.theme.LiquidGlassPill
 import com.keesedip.cartsmart.ui.theme.LocalIsDarkTheme
 import com.keesedip.cartsmart.ui.theme.ProductIconTile
 import com.keesedip.cartsmart.ui.theme.glassBorderBrush
+import com.keesedip.cartsmart.ui.theme.glassFillBrush
+import com.keesedip.cartsmart.ui.theme.instantReorderColumn
 import com.keesedip.cartsmart.ui.theme.parseHexColor
+import com.keesedip.cartsmart.ui.theme.rememberInstantReorderState
 
 private val LIST_ICON_CHOICES = listOf(
     "🛒", "🏪", "🧴", "🔧", "🏠", "🎉", "🏕️", "🐾", "💊", "🌱", "🎁", "📋",
@@ -140,6 +143,7 @@ fun ShoppingListScreen(
     val inputFocusRequester = remember { FocusRequester() }
     var showListsDialog by remember { mutableStateOf(false) }
     var showLiveSyncDialog by remember { mutableStateOf(false) }
+    var isAnyItemDragging by remember { mutableStateOf(false) }
 
     LiquidGlassBackground(modifier = modifier) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -486,6 +490,7 @@ fun ShoppingListScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
+                    userScrollEnabled = !isAnyItemDragging,
                     contentPadding = PaddingValues(
                         start = 14.dp,
                         end = 14.dp,
@@ -537,6 +542,7 @@ fun ShoppingListScreen(
                                 onToggleCart = viewModel::toggleCart,
                                 onEditItem = viewModel::openEditItem,
                                 onReorderItems = viewModel::reorderItemsInCategory,
+                                onDraggingChanged = { isAnyItemDragging = it },
                             )
                         }
                     }
@@ -1073,6 +1079,7 @@ private fun BentoGlassCategoryCard(
     onToggleCart: (String) -> Unit,
     onEditItem: (String) -> Unit,
     onReorderItems: (List<String>) -> Unit,
+    onDraggingChanged: (Boolean) -> Unit,
 ) {
     val catColor = parseHexColor(group.category.colorHex)
     val haptics = LocalHapticFeedback.current
@@ -1085,13 +1092,17 @@ private fun BentoGlassCategoryCard(
     val checkedSource = remember(group.items) { group.items.filter { it.inCart } }
 
     var localUnchecked by remember(group.category.id) { mutableStateOf(uncheckedSource) }
-    var draggingItemId by remember(group.category.id) { mutableStateOf<String?>(null) }
-    var dragOffsetY by remember(group.category.id) { mutableFloatStateOf(0f) }
-    val rowHeights = remember(group.category.id) { mutableStateMapOf<String, Float>() }
+    val reorderState = rememberInstantReorderState(group.category.id)
 
-    LaunchedEffect(uncheckedSource, draggingItemId) {
-        if (draggingItemId == null) {
+    LaunchedEffect(uncheckedSource, reorderState.draggingId) {
+        if (reorderState.draggingId == null) {
             localUnchecked = uncheckedSource
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            onDraggingChanged(false)
         }
     }
 
@@ -1174,83 +1185,88 @@ private fun BentoGlassCategoryCard(
                         .fillMaxWidth()
                         .padding(start = 8.dp, end = 8.dp, bottom = 10.dp),
                 ) {
-                    localUnchecked.forEachIndexed { idx, item ->
-                        key(item.id) {
-                            if (idx > 0 && draggingItemId != item.id) {
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f),
-                                    modifier = Modifier.padding(horizontal = 12.dp),
-                                )
-                            }
-                            val isDragging = draggingItemId == item.id
-                            BentoProductRow(
-                                item = item,
-                                categoryIcon = group.category.icon,
-                                catColor = catColor,
-                                compact = compact,
-                                tapRowToCheck = tapRowToCheck,
-                                isHighlighted = item.id == highlightedItemId,
-                                isDragging = isDragging,
-                                dragOffsetY = if (isDragging) dragOffsetY else 0f,
-                                showDragHandle = localUnchecked.size > 1,
-                                onMeasuredHeight = { h -> rowHeights[item.id] = h },
-                                onToggleCart = { onToggleCart(item.id) },
-                                onEdit = { onEditItem(item.id) },
-                                onDragStart = {
-                                    draggingItemId = item.id
-                                    dragOffsetY = 0f
+                    // Stationary reorder container for unchecked items
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .instantReorderColumn(
+                                state = reorderState,
+                                onDragStart = { itemId ->
+                                    reorderState.draggingId = itemId
+                                    reorderState.dragOffsetY = 0f
+                                    onDraggingChanged(true)
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 },
-                                onDragDelta = { delta ->
-                                    if (draggingItemId != item.id) return@BentoProductRow
-                                    dragOffsetY += delta
-                                    val curIdx = localUnchecked.indexOfFirst { it.id == item.id }
-                                    if (curIdx < 0) return@BentoProductRow
+                                onDragDelta = { itemId, delta ->
+                                    if (reorderState.draggingId != itemId) return@instantReorderColumn
+                                    reorderState.dragOffsetY += delta
+                                    val curIdx = localUnchecked.indexOfFirst { it.id == itemId }
+                                    if (curIdx < 0) return@instantReorderColumn
 
-                                    if (dragOffsetY > 0f && curIdx < localUnchecked.lastIndex) {
+                                    if (reorderState.dragOffsetY > 0f && curIdx < localUnchecked.lastIndex) {
                                         val nextId = localUnchecked[curIdx + 1].id
-                                        val step = rowHeights[nextId] ?: 140f
-                                        if (dragOffsetY > step * 0.5f) {
+                                        val step = reorderState.rowHeights[nextId] ?: 140f
+                                        if (reorderState.dragOffsetY > step * 0.5f) {
                                             val mutable = localUnchecked.toMutableList()
                                             val moved = mutable.removeAt(curIdx)
                                             mutable.add(curIdx + 1, moved)
                                             localUnchecked = mutable
-                                            dragOffsetY -= step
+                                            reorderState.dragOffsetY -= step
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
-                                    } else if (dragOffsetY < 0f && curIdx > 0) {
+                                    } else if (reorderState.dragOffsetY < 0f && curIdx > 0) {
                                         val prevId = localUnchecked[curIdx - 1].id
-                                        val step = rowHeights[prevId] ?: 140f
-                                        if (-dragOffsetY > step * 0.5f) {
+                                        val step = reorderState.rowHeights[prevId] ?: 140f
+                                        if (-reorderState.dragOffsetY > step * 0.5f) {
                                             val mutable = localUnchecked.toMutableList()
                                             val moved = mutable.removeAt(curIdx)
                                             mutable.add(curIdx - 1, moved)
                                             localUnchecked = mutable
-                                            dragOffsetY += step
+                                            reorderState.dragOffsetY += step
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
                                     }
                                 },
-                                onDragEnd = {
-                                    if (draggingItemId == item.id) {
+                                onDragEnd = { itemId ->
+                                    if (reorderState.draggingId == itemId) {
                                         val finalIds = localUnchecked.map { it.id }
-                                        draggingItemId = null
-                                        dragOffsetY = 0f
+                                        reorderState.draggingId = null
+                                        reorderState.dragOffsetY = 0f
+                                        onDraggingChanged(false)
                                         onReorderItems(finalIds)
                                     }
                                 },
-                            )
+                            ),
+                    ) {
+                        localUnchecked.forEachIndexed { idx, item ->
+                            key(item.id) {
+                                val isDragging = reorderState.draggingId == item.id
+                                BentoProductRow(
+                                    item = item,
+                                    categoryIcon = group.category.icon,
+                                    catColor = catColor,
+                                    compact = compact,
+                                    tapRowToCheck = tapRowToCheck,
+                                    isHighlighted = item.id == highlightedItemId,
+                                    showTopDivider = idx > 0 && !isDragging,
+                                    isDragging = isDragging,
+                                    dragOffsetY = if (isDragging) reorderState.dragOffsetY else 0f,
+                                    showDragHandle = localUnchecked.size > 1,
+                                    reorderState = reorderState,
+                                    onMeasuredHeight = { h ->
+                                        if (reorderState.draggingId == null) {
+                                            reorderState.rowHeights[item.id] = h
+                                        }
+                                    },
+                                    onToggleCart = { onToggleCart(item.id) },
+                                    onEdit = { onEditItem(item.id) },
+                                )
+                            }
                         }
                     }
 
                     checkedSource.forEachIndexed { idx, item ->
                         key(item.id) {
-                            if (idx > 0 || localUnchecked.isNotEmpty()) {
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.24f),
-                                    modifier = Modifier.padding(horizontal = 12.dp),
-                                )
-                            }
                             BentoProductRow(
                                 item = item,
                                 categoryIcon = group.category.icon,
@@ -1258,15 +1274,14 @@ private fun BentoGlassCategoryCard(
                                 compact = compact,
                                 tapRowToCheck = tapRowToCheck,
                                 isHighlighted = item.id == highlightedItemId,
+                                showTopDivider = idx > 0 || localUnchecked.isNotEmpty(),
                                 isDragging = false,
                                 dragOffsetY = 0f,
                                 showDragHandle = false,
+                                reorderState = null,
                                 onMeasuredHeight = {},
                                 onToggleCart = { onToggleCart(item.id) },
                                 onEdit = { onEditItem(item.id) },
-                                onDragStart = {},
-                                onDragDelta = {},
-                                onDragEnd = {},
                             )
                         }
                     }
@@ -1284,16 +1299,16 @@ private fun BentoProductRow(
     compact: Boolean,
     tapRowToCheck: Boolean,
     isHighlighted: Boolean,
+    showTopDivider: Boolean,
     isDragging: Boolean,
     dragOffsetY: Float,
     showDragHandle: Boolean,
+    reorderState: InstantReorderState?,
     onMeasuredHeight: (Float) -> Unit,
     onToggleCart: () -> Unit,
     onEdit: () -> Unit,
-    onDragStart: () -> Unit,
-    onDragDelta: (Float) -> Unit,
-    onDragEnd: () -> Unit,
 ) {
+    val isDark = LocalIsDarkTheme.current
     val parsed = remember(item.summary) { ItemClassifier.parseQuantity(item.summary) }
     val productIcon = remember(item.summary, categoryIcon) {
         ProductIconResolver.resolveIcon(item.summary, categoryIcon)
@@ -1306,20 +1321,50 @@ private fun BentoProductRow(
         targetValue = if (isDragging) 1.02f else 1f,
         label = "drag_scale",
     )
+    val rowShape = RoundedCornerShape(16.dp)
+    val dragFill = glassFillBrush(isDark = isDark, tint = catColor, elevated = true)
+    val dragBorder = glassBorderBrush(isDark = isDark, accentTint = catColor)
 
-    val rowContent: @Composable () -> Unit = {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .zIndex(if (isDragging) 10f else 0f)
+            .onGloballyPositioned { coords ->
+                if (!isDragging && coords.size.height > 0) {
+                    onMeasuredHeight(coords.size.height.toFloat())
+                }
+            }
+            .graphicsLayer {
+                translationY = dragOffsetY
+                scaleX = dragScale
+                scaleY = dragScale
+            },
+    ) {
+        if (showTopDivider) {
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.26f),
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+        }
+
+        // Single stable Row container (never swaps branches on isDragging)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(flashBg)
                 .then(
-                    if (tapRowToCheck && !isDragging) {
-                        Modifier.clickable(onClick = onToggleCart)
+                    if (isDragging) {
+                        Modifier
+                            .shadow(12.dp, rowShape)
+                            .clip(rowShape)
+                            .background(dragFill)
+                            .border(1.dp, dragBorder, rowShape)
                     } else {
                         Modifier
+                            .clip(rowShape)
+                            .background(flashBg)
                     }
                 )
+                .clickable(enabled = tapRowToCheck && !isDragging, onClick = onToggleCart)
                 .alpha(if (item.inCart) 0.56f else 1f)
                 .padding(horizontal = 6.dp, vertical = if (compact) 6.dp else 9.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1328,7 +1373,7 @@ private fun BentoProductRow(
                 modifier = Modifier
                     .size(32.dp)
                     .clip(CircleShape)
-                    .clickable(onClick = onToggleCart),
+                    .clickable(enabled = !isDragging, onClick = onToggleCart),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
@@ -1409,6 +1454,7 @@ private fun BentoProductRow(
 
             IconButton(
                 onClick = onEdit,
+                enabled = !isDragging,
                 modifier = Modifier.size(30.dp),
             ) {
                 Icon(
@@ -1419,44 +1465,13 @@ private fun BentoProductRow(
                 )
             }
 
-            if (showDragHandle) {
+            if (showDragHandle && reorderState != null) {
                 InstantDragGrip(
-                    itemKey = item.id,
+                    itemId = item.id,
                     isDragging = isDragging,
-                    onDragStart = onDragStart,
-                    onDragDelta = onDragDelta,
-                    onDragEnd = onDragEnd,
+                    reorderState = reorderState,
                 )
             }
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .zIndex(if (isDragging) 10f else 0f)
-            .onGloballyPositioned { coords ->
-                if (!isDragging && coords.size.height > 0) {
-                    onMeasuredHeight(coords.size.height.toFloat())
-                }
-            }
-            .graphicsLayer {
-                translationY = dragOffsetY
-                scaleX = dragScale
-                scaleY = dragScale
-            },
-    ) {
-        if (isDragging) {
-            LiquidGlassCard(
-                shape = RoundedCornerShape(18.dp),
-                accentTint = catColor,
-                elevated = true,
-                shadowElevation = 14.dp,
-            ) {
-                rowContent()
-            }
-        } else {
-            rowContent()
         }
     }
 }
