@@ -35,11 +35,11 @@ object LiveSyncInviteCodec {
         option = RegexOption.IGNORE_CASE,
     )
     private val prefixedCodeRegex = Regex(
-        pattern = """\bCS-([A-Za-z0-9_-]{8,32})-([A-Za-z0-9_-]{16,64})\b""",
+        pattern = """\bCS-([A-Za-z0-9_]{8,32})-([A-Za-z0-9_]{16,64})\b""",
         option = RegexOption.IGNORE_CASE,
     )
     private val bareCodeRegex = Regex(
-        pattern = """^([A-Za-z0-9_-]{8,32})-([A-Za-z0-9_-]{16,64})$""",
+        pattern = """^([A-Za-z0-9_]{8,32})-([A-Za-z0-9_]{16,64})$""",
     )
 
     fun generate(): LiveSyncInvite = LiveSyncInvite(
