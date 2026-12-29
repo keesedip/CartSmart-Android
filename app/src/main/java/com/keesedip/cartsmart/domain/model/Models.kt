@@ -3,6 +3,9 @@ package com.keesedip.cartsmart.domain.model
 import kotlinx.serialization.Serializable
 
 const val FALLBACK_CATEGORY = "Sonstiges"
+const val DEFAULT_LIST_ID = "default"
+const val DEFAULT_LIST_NAME = "Einkaufsliste"
+const val DEFAULT_LIST_ICON = "🛒"
 
 @Serializable
 enum class ItemStatus {
@@ -11,8 +14,18 @@ enum class ItemStatus {
 }
 
 @Serializable
+data class ShoppingList(
+    val id: String = DEFAULT_LIST_ID,
+    val name: String = DEFAULT_LIST_NAME,
+    val icon: String = DEFAULT_LIST_ICON,
+    val sortOrder: Int = 0,
+    val createdAt: Long = 0L,
+)
+
+@Serializable
 data class ShoppingItem(
     val id: String,
+    val listId: String = DEFAULT_LIST_ID,
     val summary: String,
     val note: String = "",
     val status: ItemStatus = ItemStatus.NEEDS_ACTION,
@@ -67,8 +80,10 @@ enum class ThemeMode {
 }
 
 data class AppSettings(
+    val activeListId: String = DEFAULT_LIST_ID,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = false,
+    val showHeaderProgress: Boolean = true,
     val showHistory: Boolean = true,
     val tapRowToCheck: Boolean = true,
     val compactMode: Boolean = false,
@@ -76,8 +91,9 @@ data class AppSettings(
 
 @Serializable
 data class CartSmartBackup(
-    val version: Int = 1,
+    val version: Int = 2,
     val exportedAt: Long = System.currentTimeMillis(),
+    val lists: List<ShoppingList> = emptyList(),
     val items: List<ShoppingItem> = emptyList(),
     val learned: Map<String, String> = emptyMap(),
     val order: List<String> = emptyList(),
@@ -86,6 +102,7 @@ data class CartSmartBackup(
 )
 
 data class ImportSummary(
+    val listCount: Int,
     val itemCount: Int,
     val learnedCount: Int,
     val customCategoryCount: Int,

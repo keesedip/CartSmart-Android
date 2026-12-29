@@ -1,8 +1,11 @@
 package com.keesedip.cartsmart
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -58,6 +61,7 @@ class MainActivity : ComponentActivity() {
                 onWriteUri = ::writeTextToUri,
                 onReadUri = ::readTextFromUri,
                 onShareJson = ::shareBackupJson,
+                onShareText = ::sharePlainText,
             )
         }
     }
@@ -83,10 +87,18 @@ class MainActivity : ComponentActivity() {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "application/json"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "CartSmart Einkaufsliste & Ladenweg")
+            putExtra(Intent.EXTRA_SUBJECT, "CartSmart Einkaufslisten & Ladenweg")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         startActivity(Intent.createChooser(intent, "CartSmart Backup teilen"))
+    }
+
+    private fun sharePlainText(text: String) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        startActivity(Intent.createChooser(intent, "Einkaufsliste teilen"))
     }
 }
 
@@ -96,11 +108,26 @@ private fun CartSmartRoot(
     onWriteUri: suspend (Uri, String) -> Unit,
     onReadUri: suspend (Uri) -> String,
     onShareJson: suspend (String) -> Unit,
+    onShareText: (String) -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var importMergeMode by remember { mutableStateOf(true) }
+
+    val voiceInputLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrEmpty()) {
+                viewModel.submitSpokenText(spoken)
+            }
+        }
+    }
 
     val createBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json"),
@@ -160,8 +187,8 @@ private fun CartSmartRoot(
     ) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-            containerColor = androidx.compose.ui.graphics.Color.Transparent,
-            contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = {
                 SnackbarHost(
                     hostState = snackbarHostState,
@@ -175,6 +202,21 @@ private fun CartSmartRoot(
                 AppDestination.LIST -> ShoppingListScreen(
                     state = state,
                     viewModel = viewModel,
+                    onStartVoiceInput = {
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(
+                                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+                            )
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "de-DE")
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Artikel sprechen, z. B. 2 Liter Milch")
+                        }
+                        try {
+                            voiceInputLauncher.launch(intent)
+                        } catch (_: ActivityNotFoundException) {
+                            viewModel.showSnackbar("Spracheingabe auf diesem Gerät nicht verfügbar")
+                        }
+                    },
                 )
                 AppDestination.STORE_ROUTE -> StoreRouteScreen(
                     state = state,
@@ -185,6 +227,9 @@ private fun CartSmartRoot(
                     state = state,
                     viewModel = viewModel,
                     onBack = { viewModel.navigateTo(AppDestination.LIST) },
+                    onSharePlainText = {
+                        onShareText(viewModel.formatActiveListAsPlainText())
+                    },
                     onShareBackup = {
                         scope.launch {
                             runCatching { onShareJson(viewModel.exportBackupJson()) }
