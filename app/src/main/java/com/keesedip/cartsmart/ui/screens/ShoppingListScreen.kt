@@ -9,7 +9,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,11 +40,11 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.RemoveShoppingCart
 import androidx.compose.material3.AlertDialog
@@ -60,6 +59,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
@@ -67,10 +67,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -85,10 +83,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -96,7 +91,6 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import com.keesedip.cartsmart.domain.classifier.ItemClassifier
 import com.keesedip.cartsmart.domain.classifier.ProductIconResolver
 import com.keesedip.cartsmart.domain.model.CategoryInfo
@@ -481,7 +475,7 @@ fun ShoppingListScreen(
                                 onToggleCollapsed = { viewModel.toggleGroupCollapsed(group.category.id) },
                                 onToggleCart = viewModel::toggleCart,
                                 onEditItem = viewModel::openEditItem,
-                                onReorderItems = viewModel::reorderItemsInCategory,
+                                onMoveItem = viewModel::moveItemInCategory,
                             )
                         }
                     }
@@ -760,7 +754,10 @@ private fun ListsManagerDialog(
                             }
                         },
                         contentPadding = PaddingValues(horizontal = 12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandEmerald),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = BrandEmerald,
+                            contentColor = Color.White,
+                        ),
                     ) {
                         Icon(
                             imageVector = if (editingList == null) Icons.Default.Add else Icons.Default.Check,
@@ -807,7 +804,10 @@ private fun ListsManagerDialog(
                         onDeleteList(target.id)
                         pendingDelete = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = Color.White,
+                    ),
                 ) {
                     Text("Löschen")
                 }
@@ -849,11 +849,12 @@ private fun LiquidBottomThumbDock(
             .navigationBarsPadding()
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
             DockIconAction(
                 icon = Icons.Outlined.LocationOn,
                 label = "Ladenweg",
@@ -933,6 +934,7 @@ private fun LiquidBottomThumbDock(
                 onClick = onOpenSettings,
                 modifier = Modifier.width(78.dp),
             )
+            }
         }
     }
 }
@@ -976,7 +978,7 @@ private fun BentoGlassCategoryCard(
     onToggleCollapsed: () -> Unit,
     onToggleCart: (String) -> Unit,
     onEditItem: (String) -> Unit,
-    onReorderItems: (List<String>) -> Unit,
+    onMoveItem: (String, Int, List<String>) -> Unit,
 ) {
     val catColor = parseHexColor(group.category.colorHex)
     val haptics = LocalHapticFeedback.current
@@ -987,17 +989,7 @@ private fun BentoGlassCategoryCard(
 
     val uncheckedSource = remember(group.items) { group.items.filter { !it.inCart } }
     val checkedSource = remember(group.items) { group.items.filter { it.inCart } }
-
-    var localUnchecked by remember(group.category.id) { mutableStateOf(uncheckedSource) }
-    var draggingItemId by remember(group.category.id) { mutableStateOf<String?>(null) }
-    var dragOffsetY by remember(group.category.id) { mutableFloatStateOf(0f) }
-    val rowHeights = remember(group.category.id) { mutableStateMapOf<String, Float>() }
-
-    LaunchedEffect(uncheckedSource, draggingItemId) {
-        if (draggingItemId == null) {
-            localUnchecked = uncheckedSource
-        }
-    }
+    val openIds = remember(uncheckedSource) { uncheckedSource.map { it.id } }
 
     LiquidGlassCard(
         shape = RoundedCornerShape(24.dp),
@@ -1078,14 +1070,13 @@ private fun BentoGlassCategoryCard(
                         .fillMaxWidth()
                         .padding(start = 8.dp, end = 8.dp, bottom = 10.dp),
                 ) {
-                    localUnchecked.forEachIndexed { idx, item ->
-                        if (idx > 0 && draggingItemId != item.id) {
+                    uncheckedSource.forEachIndexed { idx, item ->
+                        if (idx > 0) {
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f),
                                 modifier = Modifier.padding(horizontal = 12.dp),
                             )
                         }
-                        val isDragging = draggingItemId == item.id
                         BentoProductRow(
                             item = item,
                             categoryIcon = group.category.icon,
@@ -1093,60 +1084,24 @@ private fun BentoGlassCategoryCard(
                             compact = compact,
                             tapRowToCheck = tapRowToCheck,
                             isHighlighted = item.id == highlightedItemId,
-                            isDragging = isDragging,
-                            dragOffsetY = if (isDragging) dragOffsetY else 0f,
-                            showDragHandle = localUnchecked.size > 1,
-                            onMeasuredHeight = { h -> rowHeights[item.id] = h },
+                            showReorderControls = uncheckedSource.size > 1,
+                            canMoveUp = idx > 0,
+                            canMoveDown = idx < uncheckedSource.lastIndex,
                             onToggleCart = { onToggleCart(item.id) },
                             onEdit = { onEditItem(item.id) },
-                            onDragStart = {
-                                draggingItemId = item.id
-                                dragOffsetY = 0f
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onMoveUp = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onMoveItem(item.id, -1, openIds)
                             },
-                            onDragDelta = { delta ->
-                                if (draggingItemId != item.id) return@BentoProductRow
-                                dragOffsetY += delta
-                                val curIdx = localUnchecked.indexOfFirst { it.id == item.id }
-                                if (curIdx < 0) return@BentoProductRow
-
-                                if (dragOffsetY > 0f && curIdx < localUnchecked.lastIndex) {
-                                    val nextId = localUnchecked[curIdx + 1].id
-                                    val threshold = (rowHeights[nextId] ?: 140f) * 0.5f
-                                    if (dragOffsetY > threshold) {
-                                        val mutable = localUnchecked.toMutableList()
-                                        val moved = mutable.removeAt(curIdx)
-                                        mutable.add(curIdx + 1, moved)
-                                        localUnchecked = mutable
-                                        dragOffsetY -= (rowHeights[nextId] ?: 140f)
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                } else if (dragOffsetY < 0f && curIdx > 0) {
-                                    val prevId = localUnchecked[curIdx - 1].id
-                                    val threshold = (rowHeights[prevId] ?: 140f) * 0.5f
-                                    if (-dragOffsetY > threshold) {
-                                        val mutable = localUnchecked.toMutableList()
-                                        val moved = mutable.removeAt(curIdx)
-                                        mutable.add(curIdx - 1, moved)
-                                        localUnchecked = mutable
-                                        dragOffsetY += (rowHeights[prevId] ?: 140f)
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                }
-                            },
-                            onDragEnd = {
-                                if (draggingItemId == item.id) {
-                                    val finalIds = localUnchecked.map { it.id }
-                                    draggingItemId = null
-                                    dragOffsetY = 0f
-                                    onReorderItems(finalIds)
-                                }
+                            onMoveDown = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onMoveItem(item.id, 1, openIds)
                             },
                         )
                     }
 
                     checkedSource.forEachIndexed { idx, item ->
-                        if (idx > 0 || localUnchecked.isNotEmpty()) {
+                        if (idx > 0 || uncheckedSource.isNotEmpty()) {
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.24f),
                                 modifier = Modifier.padding(horizontal = 12.dp),
@@ -1159,15 +1114,13 @@ private fun BentoGlassCategoryCard(
                             compact = compact,
                             tapRowToCheck = tapRowToCheck,
                             isHighlighted = item.id == highlightedItemId,
-                            isDragging = false,
-                            dragOffsetY = 0f,
-                            showDragHandle = false,
-                            onMeasuredHeight = {},
+                            showReorderControls = false,
+                            canMoveUp = false,
+                            canMoveDown = false,
                             onToggleCart = { onToggleCart(item.id) },
                             onEdit = { onEditItem(item.id) },
-                            onDragStart = {},
-                            onDragDelta = {},
-                            onDragEnd = {},
+                            onMoveUp = {},
+                            onMoveDown = {},
                         )
                     }
                 }
@@ -1184,15 +1137,13 @@ private fun BentoProductRow(
     compact: Boolean,
     tapRowToCheck: Boolean,
     isHighlighted: Boolean,
-    isDragging: Boolean,
-    dragOffsetY: Float,
-    showDragHandle: Boolean,
-    onMeasuredHeight: (Float) -> Unit,
+    showReorderControls: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
     onToggleCart: () -> Unit,
     onEdit: () -> Unit,
-    onDragStart: () -> Unit,
-    onDragDelta: (Float) -> Unit,
-    onDragEnd: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
 ) {
     val parsed = remember(item.summary) { ItemClassifier.parseQuantity(item.summary) }
     val productIcon = remember(item.summary, categoryIcon) {
@@ -1202,176 +1153,151 @@ private fun BentoProductRow(
         targetValue = if (isHighlighted) BrandEmerald.copy(alpha = 0.22f) else Color.Transparent,
         label = "flash",
     )
-    val dragScale by animateFloatAsState(
-        targetValue = if (isDragging) 1.02f else 1f,
-        label = "drag_scale",
-    )
 
-    val rowContent: @Composable () -> Unit = {
-        Row(
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(flashBg)
+            .then(
+                if (tapRowToCheck) {
+                    Modifier.clickable(onClick = onToggleCart)
+                } else {
+                    Modifier
+                }
+            )
+            .alpha(if (item.inCart) 0.56f else 1f)
+            .padding(horizontal = 6.dp, vertical = if (compact) 6.dp else 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(flashBg)
-                .then(
-                    if (tapRowToCheck && !isDragging) {
-                        Modifier.clickable(onClick = onToggleCart)
-                    } else {
-                        Modifier
-                    }
-                )
-                .alpha(if (item.inCart) 0.56f else 1f)
-                .padding(horizontal = 6.dp, vertical = if (compact) 6.dp else 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .size(32.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onToggleCart),
+            contentAlignment = Alignment.Center,
         ) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(23.dp)
                     .clip(CircleShape)
-                    .clickable(onClick = onToggleCart),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(23.dp)
-                        .clip(CircleShape)
-                        .background(if (item.inCart) BrandEmerald else Color.Transparent)
-                        .border(
-                            width = 2.dp,
-                            color = if (item.inCart) {
-                                BrandEmerald
-                            } else {
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.30f)
-                            },
-                            shape = CircleShape,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (item.inCart) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = "Im Wagen",
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.width(6.dp))
-
-            ProductIconTile(
-                icon = productIcon,
-                accentColor = catColor,
-                size = if (compact) 36.dp else 40.dp,
-            )
-
-            Spacer(Modifier.width(10.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = parsed.name.ifEmpty { item.summary },
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    textDecoration = if (item.inCart) TextDecoration.LineThrough else TextDecoration.None,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (item.note.isNotBlank()) {
-                    Text(
-                        text = item.note,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            if (parsed.quantity.isNotEmpty()) {
-                Spacer(Modifier.width(6.dp))
-                LiquidGlassPill {
-                    Text(
-                        text = parsed.quantity,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                    )
-                }
-            }
-
-            IconButton(
-                onClick = onEdit,
-                modifier = Modifier.size(32.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Edit,
-                    contentDescription = "Bearbeiten",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                    modifier = Modifier.size(17.dp),
-                )
-            }
-
-            if (showDragHandle) {
-                Box(
-                    modifier = Modifier
-                        .size(width = 32.dp, height = 38.dp)
-                        .pointerInput(item.id) {
-                            detectVerticalDragGestures(
-                                onDragStart = { onDragStart() },
-                                onVerticalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    onDragDelta(dragAmount)
-                                },
-                                onDragEnd = { onDragEnd() },
-                                onDragCancel = { onDragEnd() },
-                            )
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DragIndicator,
-                        contentDescription = "Ziehen zum Sortieren",
-                        tint = if (isDragging) {
+                    .background(if (item.inCart) BrandEmerald else Color.Transparent)
+                    .border(
+                        width = 2.dp,
+                        color = if (item.inCart) {
                             BrandEmerald
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f)
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
                         },
-                        modifier = Modifier.size(20.dp),
+                        shape = CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (item.inCart) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "Im Wagen",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp),
                     )
                 }
             }
         }
-    }
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .zIndex(if (isDragging) 10f else 0f)
-            .onGloballyPositioned { coords ->
-                if (!isDragging && coords.size.height > 0) {
-                    onMeasuredHeight(coords.size.height.toFloat())
+        Spacer(Modifier.width(4.dp))
+
+        ProductIconTile(
+            icon = productIcon,
+            accentColor = catColor,
+            size = if (compact) 34.dp else 38.dp,
+        )
+
+        Spacer(Modifier.width(10.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = parsed.name.ifEmpty { item.summary },
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textDecoration = if (item.inCart) TextDecoration.LineThrough else TextDecoration.None,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (parsed.quantity.isNotEmpty()) {
+                    LiquidGlassPill {
+                        Text(
+                            text = parsed.quantity,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
                 }
             }
-            .graphicsLayer {
-                translationY = dragOffsetY
-                scaleX = dragScale
-                scaleY = dragScale
-                rotationZ = if (isDragging) -0.45f else 0f
-            },
-    ) {
-        if (isDragging) {
-            LiquidGlassCard(
-                shape = RoundedCornerShape(18.dp),
-                accentTint = catColor,
-                elevated = true,
-                shadowElevation = 16.dp,
-            ) {
-                rowContent()
+            if (item.note.isNotBlank()) {
+                Text(
+                    text = item.note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-        } else {
-            rowContent()
+        }
+
+        if (showReorderControls) {
+            IconButton(
+                onClick = onMoveUp,
+                enabled = canMoveUp,
+                modifier = Modifier.size(28.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowUp,
+                    contentDescription = "Nach oben",
+                    tint = if (canMoveUp) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
+                    },
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+            IconButton(
+                onClick = onMoveDown,
+                enabled = canMoveDown,
+                modifier = Modifier.size(28.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = "Nach unten",
+                    tint = if (canMoveDown) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
+                    },
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        }
+
+        IconButton(
+            onClick = onEdit,
+            modifier = Modifier.size(28.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Edit,
+                contentDescription = "Bearbeiten",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(17.dp),
+            )
         }
     }
 }
@@ -1545,7 +1471,10 @@ private fun EditItemDialog(
                         onSave(name.trim(), note.trim(), selectedCatId, selectedListId, resetLearned)
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = BrandEmerald),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = BrandEmerald,
+                    contentColor = Color.White,
+                ),
             ) {
                 Text("Speichern")
             }

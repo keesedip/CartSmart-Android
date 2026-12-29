@@ -185,9 +185,33 @@ private fun CartSmartRoot(
         themeMode = state.settings.themeMode,
         dynamicColor = state.settings.dynamicColor,
     ) {
+        val isDark = com.keesedip.cartsmart.ui.theme.LocalIsDarkTheme.current
+        val activity = androidx.compose.ui.platform.LocalContext.current as? ComponentActivity
+        LaunchedEffect(isDark) {
+            activity?.enableEdgeToEdge(
+                statusBarStyle = if (isDark) {
+                    androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    androidx.activity.SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT,
+                    )
+                },
+                navigationBarStyle = if (isDark) {
+                    androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    androidx.activity.SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT,
+                    )
+                },
+            )
+        }
+
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = Color.Transparent,
+            contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = {
                 SnackbarHost(

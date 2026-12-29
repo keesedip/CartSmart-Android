@@ -88,7 +88,11 @@ fun SettingsScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                ),
             )
 
             LazyColumn(
@@ -275,7 +279,10 @@ fun SettingsScreen(
                             onClick = onSharePlainText,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = BrandEmerald),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = BrandEmerald,
+                                contentColor = Color.White,
+                            ),
                         ) {
                             Icon(Icons.Outlined.Description, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
@@ -342,7 +349,7 @@ fun SettingsScreen(
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = "100 % lokal, werbefrei und offline-first. Liquid Bento Glass Design, " +
-                                "Mehrlisten-Verwaltung, Spracheingabe, Produktsymbole, Drag & Drop und JSON-Offline-Sync.",
+                                "Mehrlisten-Verwaltung, Spracheingabe, Produktsymbole, Pfeil-Sortierung und JSON-Offline-Sync.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -367,7 +374,10 @@ fun SettingsScreen(
                         confirmClearLearned = false
                         showAllLearned = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = Color.White,
+                    ),
                 ) {
                     Text("Zurücksetzen")
                 }
@@ -389,7 +399,10 @@ fun SettingsScreen(
                         viewModel.clearActiveListHistory()
                         confirmClearHistory = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = Color.White,
+                    ),
                 ) {
                     Text("Leeren")
                 }

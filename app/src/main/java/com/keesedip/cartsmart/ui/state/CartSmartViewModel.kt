@@ -445,6 +445,16 @@ class CartSmartViewModel(
         }
     }
 
+    fun moveItemInCategory(itemId: String, direction: Int, categoryItemIds: List<String>) {
+        val idx = categoryItemIds.indexOf(itemId)
+        val target = idx + direction
+        if (idx < 0 || target !in categoryItemIds.indices) return
+        val reordered = categoryItemIds.toMutableList()
+        val moved = reordered.removeAt(idx)
+        reordered.add(target, moved)
+        reorderItemsInCategory(reordered)
+    }
+
     fun toggleShowAllHistory() {
         transient.update { it.copy(showAllHistory = !it.showAllHistory) }
     }
