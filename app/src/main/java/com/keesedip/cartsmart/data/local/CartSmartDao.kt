@@ -11,6 +11,28 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface CartSmartDao {
 
+    // Lists
+    @Query("SELECT * FROM shopping_lists ORDER BY sortOrder ASC, createdAt ASC")
+    fun observeLists(): Flow<List<ShoppingListEntity>>
+
+    @Query("SELECT * FROM shopping_lists ORDER BY sortOrder ASC, createdAt ASC")
+    suspend fun getAllLists(): List<ShoppingListEntity>
+
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM shopping_lists")
+    suspend fun getMaxListSortOrder(): Int
+
+    @Upsert
+    suspend fun upsertList(list: ShoppingListEntity)
+
+    @Upsert
+    suspend fun upsertLists(lists: List<ShoppingListEntity>)
+
+    @Query("DELETE FROM shopping_lists WHERE id = :listId")
+    suspend fun deleteList(listId: String)
+
+    @Query("DELETE FROM shopping_lists")
+    suspend fun clearAllLists()
+
     // Items
     @Query("SELECT * FROM shopping_items ORDER BY sortOrder ASC, updatedAt ASC")
     fun observeItems(): Flow<List<ShoppingItemEntity>>
@@ -18,11 +40,14 @@ interface CartSmartDao {
     @Query("SELECT * FROM shopping_items ORDER BY sortOrder ASC, updatedAt ASC")
     suspend fun getAllItems(): List<ShoppingItemEntity>
 
+    @Query("SELECT * FROM shopping_items WHERE listId = :listId ORDER BY sortOrder ASC, updatedAt ASC")
+    suspend fun getItemsForList(listId: String): List<ShoppingItemEntity>
+
     @Query("SELECT * FROM shopping_items WHERE id = :id LIMIT 1")
     suspend fun getItemById(id: String): ShoppingItemEntity?
 
-    @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM shopping_items")
-    suspend fun getMaxSortOrder(): Int
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM shopping_items WHERE listId = :listId")
+    suspend fun getMaxSortOrderForList(listId: String): Int
 
     @Upsert
     suspend fun upsertItem(item: ShoppingItemEntity)
@@ -32,6 +57,12 @@ interface CartSmartDao {
 
     @Query("DELETE FROM shopping_items WHERE id = :id")
     suspend fun deleteItem(id: String)
+
+    @Query("DELETE FROM shopping_items WHERE listId = :listId")
+    suspend fun deleteItemsByList(listId: String)
+
+    @Query("DELETE FROM shopping_items WHERE listId = :listId AND status = 'COMPLETED'")
+    suspend fun clearCompletedHistoryForList(listId: String)
 
     @Query("DELETE FROM shopping_items")
     suspend fun clearAllItems()
@@ -116,6 +147,12 @@ interface CartSmartDao {
     suspend fun clearCategoryOrder()
 
     @Transaction
+    suspend fun deleteListWithItems(listId: String) {
+        deleteItemsByList(listId)
+        deleteList(listId)
+    }
+
+    @Transaction
     suspend fun replaceCategoryOrder(order: List<String>) {
         clearCategoryOrder()
         insertCategoryOrder(order.distinct().mapIndexed { idx, id -> CategoryOrderEntity(id, idx) })
@@ -123,6 +160,7 @@ interface CartSmartDao {
 
     @Transaction
     suspend fun replaceAllData(
+        lists: List<ShoppingListEntity>,
         items: List<ShoppingItemEntity>,
         customCategories: List<CustomCategoryEntity>,
         categoryEdits: List<CategoryEditEntity>,
@@ -130,11 +168,13 @@ interface CartSmartDao {
         order: List<String>,
     ) {
         clearAllItems()
+        clearAllLists()
         clearCustomCategories()
         clearCategoryEdits()
         clearLearned()
         clearCategoryOrder()
 
+        if (lists.isNotEmpty()) upsertLists(lists)
         if (items.isNotEmpty()) upsertItems(items)
         if (customCategories.isNotEmpty()) upsertCustomCategories(customCategories)
         if (categoryEdits.isNotEmpty()) upsertCategoryEdits(categoryEdits)

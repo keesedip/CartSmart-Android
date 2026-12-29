@@ -5,21 +5,27 @@ import com.keesedip.cartsmart.data.local.CategoryEditEntity
 import com.keesedip.cartsmart.data.local.CustomCategoryEntity
 import com.keesedip.cartsmart.data.local.LearnedCategoryEntity
 import com.keesedip.cartsmart.data.local.ShoppingItemEntity
+import com.keesedip.cartsmart.data.local.ShoppingListEntity
 import com.keesedip.cartsmart.domain.backup.BackupCodec
 import com.keesedip.cartsmart.domain.classifier.DefaultCategories
 import com.keesedip.cartsmart.domain.classifier.ItemClassifier
 import com.keesedip.cartsmart.domain.model.CartSmartBackup
 import com.keesedip.cartsmart.domain.model.CategoryEdit
 import com.keesedip.cartsmart.domain.model.CustomCategory
+import com.keesedip.cartsmart.domain.model.DEFAULT_LIST_ICON
+import com.keesedip.cartsmart.domain.model.DEFAULT_LIST_ID
+import com.keesedip.cartsmart.domain.model.DEFAULT_LIST_NAME
 import com.keesedip.cartsmart.domain.model.FALLBACK_CATEGORY
 import com.keesedip.cartsmart.domain.model.ImportSummary
 import com.keesedip.cartsmart.domain.model.ItemStatus
 import com.keesedip.cartsmart.domain.model.ShoppingItem
+import com.keesedip.cartsmart.domain.model.ShoppingList
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import java.util.UUID
 
 data class CartSmartSnapshot(
+    val lists: List<ShoppingList>,
     val items: List<ShoppingItem>,
     val customCategories: List<CustomCategory>,
     val categoryEdits: Map<String, CategoryEdit>,
@@ -36,25 +42,117 @@ sealed interface AddItemOutcome {
 
 class CartSmartRepository(private val dao: CartSmartDao) {
 
-    val snapshot: Flow<CartSmartSnapshot> = combine(
+    private val coreFlows = combine(
+        dao.observeLists(),
         dao.observeItems(),
         dao.observeCustomCategories(),
         dao.observeCategoryEdits(),
         dao.observeLearnedCategories(),
-        dao.observeCategoryOrder(),
-    ) { items, customs, edits, learned, order ->
-        CartSmartSnapshot(
+    ) { lists, items, customs, edits, learned ->
+        CoreData(
+            lists = lists.map { it.toDomain() },
             items = items.map { it.toDomain() },
             customCategories = customs.map { it.toDomain() },
             categoryEdits = edits.associate { it.categoryId to it.toDomain() },
             learned = learned.associate { it.itemKey to it.categoryId },
+        )
+    }
+
+    val snapshot: Flow<CartSmartSnapshot> = combine(
+        coreFlows,
+        dao.observeCategoryOrder(),
+    ) { core, order ->
+        val safeLists = core.lists.ifEmpty {
+            listOf(
+                ShoppingList(
+                    id = DEFAULT_LIST_ID,
+                    name = DEFAULT_LIST_NAME,
+                    icon = DEFAULT_LIST_ICON,
+                    sortOrder = 0,
+                )
+            )
+        }
+        CartSmartSnapshot(
+            lists = safeLists,
+            items = core.items,
+            customCategories = core.customCategories,
+            categoryEdits = core.categoryEdits,
+            learned = core.learned,
             savedOrder = order.map { it.categoryId },
         )
     }
 
-    suspend fun addOrUpdateItem(rawText: String, overrideCategory: String? = null): AddItemOutcome? {
+    private data class CoreData(
+        val lists: List<ShoppingList>,
+        val items: List<ShoppingItem>,
+        val customCategories: List<CustomCategory>,
+        val categoryEdits: Map<String, CategoryEdit>,
+        val learned: Map<String, String>,
+    )
+
+    suspend fun ensureDefaultListExists() {
+        if (dao.getAllLists().isEmpty()) {
+            dao.upsertList(
+                ShoppingListEntity(
+                    id = DEFAULT_LIST_ID,
+                    name = DEFAULT_LIST_NAME,
+                    icon = DEFAULT_LIST_ICON,
+                    sortOrder = 0,
+                    createdAt = System.currentTimeMillis(),
+                )
+            )
+        }
+    }
+
+    suspend fun createList(name: String, icon: String): String? {
+        val cleanName = name.trim().take(40)
+        if (cleanName.isEmpty()) return null
+        ensureDefaultListExists()
+        val cleanIcon = icon.trim().take(8).ifEmpty { DEFAULT_LIST_ICON }
+        val newId = "l_${System.currentTimeMillis().toString(36)}"
+        val nextSort = dao.getMaxListSortOrder() + 1
+        dao.upsertList(
+            ShoppingListEntity(
+                id = newId,
+                name = cleanName,
+                icon = cleanIcon,
+                sortOrder = nextSort,
+                createdAt = System.currentTimeMillis(),
+            )
+        )
+        return newId
+    }
+
+    suspend fun updateList(listId: String, name: String, icon: String) {
+        val cleanName = name.trim().take(40)
+        if (cleanName.isEmpty()) return
+        val existing = dao.getAllLists().firstOrNull { it.id == listId }
+            ?: ShoppingListEntity(
+                id = listId,
+                name = cleanName,
+                icon = DEFAULT_LIST_ICON,
+                sortOrder = 0,
+                createdAt = System.currentTimeMillis(),
+            )
+        val cleanIcon = icon.trim().take(8).ifEmpty { DEFAULT_LIST_ICON }
+        dao.upsertList(existing.copy(name = cleanName, icon = cleanIcon))
+    }
+
+    suspend fun deleteList(listId: String): String? {
+        val all = dao.getAllLists()
+        if (all.size <= 1) return null
+        dao.deleteListWithItems(listId)
+        return all.firstOrNull { it.id != listId }?.id ?: DEFAULT_LIST_ID
+    }
+
+    suspend fun addOrUpdateItem(
+        listId: String,
+        rawText: String,
+        overrideCategory: String? = null,
+    ): AddItemOutcome? {
         val text = rawText.trim()
         if (text.isEmpty()) return null
+        ensureDefaultListExists()
 
         val key = ItemClassifier.normalizeKey(text)
         val now = System.currentTimeMillis()
@@ -63,9 +161,9 @@ class CartSmartRepository(private val dao: CartSmartDao) {
             dao.upsertLearned(LearnedCategoryEntity(key, overrideCategory.trim()))
         }
 
-        val allItems = dao.getAllItems().map { it.toDomain() }
+        val listItems = dao.getItemsForList(listId).map { it.toDomain() }
 
-        val existingOpen = allItems.firstOrNull {
+        val existingOpen = listItems.firstOrNull {
             it.status == ItemStatus.NEEDS_ACTION && ItemClassifier.normalizeKey(it.summary) == key
         }
         if (existingOpen != null) {
@@ -83,11 +181,11 @@ class CartSmartRepository(private val dao: CartSmartDao) {
             return AddItemOutcome.AlreadyOpen(existingOpen.id, existingOpen.summary)
         }
 
-        val existingCompleted = allItems.firstOrNull {
+        val existingCompleted = listItems.firstOrNull {
             it.status == ItemStatus.COMPLETED && ItemClassifier.normalizeKey(it.summary) == key
         }
         if (existingCompleted != null) {
-            val nextSort = dao.getMaxSortOrder() + 1
+            val nextSort = dao.getMaxSortOrderForList(listId) + 1
             dao.upsertItem(
                 ShoppingItemEntity.fromDomain(
                     existingCompleted.copy(
@@ -103,10 +201,11 @@ class CartSmartRepository(private val dao: CartSmartDao) {
         }
 
         val newId = UUID.randomUUID().toString()
-        val nextSort = dao.getMaxSortOrder() + 1
+        val nextSort = dao.getMaxSortOrderForList(listId) + 1
         dao.upsertItem(
             ShoppingItemEntity(
                 id = newId,
+                listId = listId,
                 summary = text,
                 note = "",
                 status = ItemStatus.NEEDS_ACTION.name,
@@ -123,9 +222,9 @@ class CartSmartRepository(private val dao: CartSmartDao) {
         dao.upsertItem(entity.copy(inCart = !entity.inCart, updatedAt = System.currentTimeMillis()))
     }
 
-    suspend fun checkoutInCart(): List<String> {
+    suspend fun checkoutInCart(listId: String): List<String> {
         val now = System.currentTimeMillis()
-        val targets = dao.getAllItems().filter {
+        val targets = dao.getItemsForList(listId).filter {
             it.status == ItemStatus.NEEDS_ACTION.name && it.inCart
         }
         if (targets.isEmpty()) return emptyList()
@@ -156,13 +255,17 @@ class CartSmartRepository(private val dao: CartSmartDao) {
         )
     }
 
-    suspend fun clearCart() {
+    suspend fun clearCart(listId: String) {
         val now = System.currentTimeMillis()
-        val targets = dao.getAllItems().filter {
+        val targets = dao.getItemsForList(listId).filter {
             it.status == ItemStatus.NEEDS_ACTION.name && it.inCart
         }
         if (targets.isEmpty()) return
         dao.upsertItems(targets.map { it.copy(inCart = false, updatedAt = now) })
+    }
+
+    suspend fun clearHistoryForList(listId: String) {
+        dao.clearCompletedHistoryForList(listId)
     }
 
     suspend fun updateItem(
@@ -170,6 +273,7 @@ class CartSmartRepository(private val dao: CartSmartDao) {
         newSummary: String,
         newNote: String,
         selectedCategoryId: String,
+        targetListId: String? = null,
         resetLearned: Boolean = false,
     ) {
         val entity = dao.getItemById(itemId) ?: return
@@ -196,20 +300,30 @@ class CartSmartRepository(private val dao: CartSmartDao) {
             }
         }
 
+        val nextListId = targetListId?.takeIf { it.isNotBlank() } ?: entity.listId
+        val nextSortOrder = if (nextListId != entity.listId) {
+            dao.getMaxSortOrderForList(nextListId) + 1
+        } else {
+            entity.sortOrder
+        }
+
         dao.upsertItem(
             entity.copy(
+                listId = nextListId,
                 summary = cleanName,
                 note = newNote.trim(),
+                sortOrder = nextSortOrder,
                 updatedAt = System.currentTimeMillis(),
             )
         )
     }
 
-    suspend fun unlearnItem(summary: String) {
-        val key = ItemClassifier.normalizeKey(summary)
-        if (key.isNotEmpty()) {
-            dao.deleteLearned(key)
-        }
+    suspend fun removeLearnedKey(itemKey: String) {
+        dao.deleteLearned(itemKey)
+    }
+
+    suspend fun clearAllLearned() {
+        dao.clearLearned()
     }
 
     suspend fun deleteItem(itemId: String) {
@@ -227,17 +341,6 @@ class CartSmartRepository(private val dao: CartSmartDao) {
             entity.copy(sortOrder = baseOrder + idx)
         }
         dao.upsertItems(updated)
-    }
-
-    suspend fun moveItemWithinCategory(itemId: String, direction: Int, categoryItemIds: List<String>) {
-        val currentIdx = categoryItemIds.indexOf(itemId)
-        val targetIdx = currentIdx + direction
-        if (currentIdx < 0 || targetIdx !in categoryItemIds.indices) return
-
-        val reordered = categoryItemIds.toMutableList()
-        val moved = reordered.removeAt(currentIdx)
-        reordered.add(targetIdx, moved)
-        reorderItemsInCategory(reordered)
     }
 
     suspend fun saveCategoryOrder(order: List<String>) {
@@ -306,15 +409,19 @@ class CartSmartRepository(private val dao: CartSmartDao) {
         }
     }
 
-    suspend fun exportBackup(): CartSmartBackup = CartSmartBackup(
-        version = 1,
-        exportedAt = System.currentTimeMillis(),
-        items = dao.getAllItems().map { it.toDomain() },
-        learned = dao.getAllLearnedCategories().associate { it.itemKey to it.categoryId },
-        order = dao.getAllCategoryOrder().map { it.categoryId },
-        customCategories = dao.getAllCustomCategories().map { it.toDomain() },
-        categoryEdits = dao.getAllCategoryEdits().map { it.toDomain() },
-    )
+    suspend fun exportBackup(): CartSmartBackup {
+        ensureDefaultListExists()
+        return CartSmartBackup(
+            version = 2,
+            exportedAt = System.currentTimeMillis(),
+            lists = dao.getAllLists().map { it.toDomain() },
+            items = dao.getAllItems().map { it.toDomain() },
+            learned = dao.getAllLearnedCategories().associate { it.itemKey to it.categoryId },
+            order = dao.getAllCategoryOrder().map { it.categoryId },
+            customCategories = dao.getAllCustomCategories().map { it.toDomain() },
+            categoryEdits = dao.getAllCategoryEdits().map { it.toDomain() },
+        )
+    }
 
     suspend fun exportBackupJson(): String = BackupCodec.encode(exportBackup())
 
@@ -323,10 +430,30 @@ class CartSmartRepository(private val dao: CartSmartDao) {
         val target = if (merge) {
             BackupCodec.merge(exportBackup(), incoming)
         } else {
-            incoming
+            val safeLists = incoming.lists.ifEmpty {
+                listOf(
+                    ShoppingList(
+                        id = DEFAULT_LIST_ID,
+                        name = DEFAULT_LIST_NAME,
+                        icon = DEFAULT_LIST_ICON,
+                        sortOrder = 0,
+                        createdAt = System.currentTimeMillis(),
+                    )
+                )
+            }
+            val validListIds = safeLists.map { it.id }.toSet()
+            incoming.copy(
+                lists = safeLists,
+                items = incoming.items.map { item ->
+                    if (item.listId in validListIds) item else item.copy(listId = safeLists.first().id)
+                },
+            )
         }
 
         dao.replaceAllData(
+            lists = target.lists.mapIndexed { idx, list ->
+                ShoppingListEntity.fromDomain(list.copy(sortOrder = idx))
+            },
             items = target.items.mapIndexed { idx, item ->
                 ShoppingItemEntity.fromDomain(
                     item.copy(sortOrder = if (item.sortOrder == 0 && idx > 0) idx else item.sortOrder)
@@ -339,6 +466,7 @@ class CartSmartRepository(private val dao: CartSmartDao) {
         )
 
         return ImportSummary(
+            listCount = target.lists.size,
             itemCount = target.items.size,
             learnedCount = target.learned.size,
             customCategoryCount = target.customCategories.size,

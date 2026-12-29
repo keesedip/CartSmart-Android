@@ -2,13 +2,23 @@ package com.keesedip.cartsmart.ui.state
 
 import com.keesedip.cartsmart.domain.model.AppSettings
 import com.keesedip.cartsmart.domain.model.CategoryInfo
+import com.keesedip.cartsmart.domain.model.DEFAULT_LIST_ICON
+import com.keesedip.cartsmart.domain.model.DEFAULT_LIST_ID
+import com.keesedip.cartsmart.domain.model.DEFAULT_LIST_NAME
 import com.keesedip.cartsmart.domain.model.ShoppingItem
+import com.keesedip.cartsmart.domain.model.ShoppingList
 
 enum class AppDestination {
     LIST,
     STORE_ROUTE,
     SETTINGS,
 }
+
+data class ShoppingListUi(
+    val list: ShoppingList,
+    val openCount: Int,
+    val inCartCount: Int,
+)
 
 data class CategoryGroupUi(
     val category: CategoryInfo,
@@ -22,6 +32,11 @@ data class SuggestionUi(
     val category: CategoryInfo,
 )
 
+data class LearnedEntryUi(
+    val itemKey: String,
+    val category: CategoryInfo,
+)
+
 data class SnackbarEvent(
     val id: Long = System.nanoTime(),
     val message: String,
@@ -32,6 +47,8 @@ data class SnackbarEvent(
 data class CartSmartUiState(
     val destination: AppDestination = AppDestination.LIST,
     val settings: AppSettings = AppSettings(),
+    val lists: List<ShoppingListUi> = emptyList(),
+    val activeList: ShoppingList = ShoppingList(DEFAULT_LIST_ID, DEFAULT_LIST_NAME, DEFAULT_LIST_ICON),
     val groups: List<CategoryGroupUi> = emptyList(),
     val orderedCategories: List<CategoryInfo> = emptyList(),
     val hiddenCategories: List<CategoryInfo> = emptyList(),
@@ -41,6 +58,7 @@ data class CartSmartUiState(
     val openCount: Int = 0,
     val inCartCount: Int = 0,
     val learned: Map<String, String> = emptyMap(),
+    val learnedEntries: List<LearnedEntryUi> = emptyList(),
     val queryText: String = "",
     val previewCategory: CategoryInfo? = null,
     val pendingCategoryOverride: String? = null,

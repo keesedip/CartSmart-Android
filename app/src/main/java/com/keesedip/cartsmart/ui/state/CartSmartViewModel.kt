@@ -43,6 +43,10 @@ class CartSmartViewModel(
 
     private val transient = MutableStateFlow(TransientUiState())
 
+    init {
+        viewModelScope.launch { repository.ensureDefaultListExists() }
+    }
+
     val uiState: StateFlow<CartSmartUiState> = combine(
         repository.snapshot,
         settingsRepository.settings,
@@ -60,6 +64,17 @@ class CartSmartViewModel(
         settings: AppSettings,
         ui: TransientUiState,
     ): CartSmartUiState {
+        val activeList = snap.lists.firstOrNull { it.id == settings.activeListId } ?: snap.lists.first()
+
+        val listsUi = snap.lists.map { list ->
+            val listOpen = snap.items.filter { it.listId == list.id && it.status == ItemStatus.NEEDS_ACTION }
+            ShoppingListUi(
+                list = list,
+                openCount = listOpen.size,
+                inCartCount = listOpen.count { it.inCart },
+            )
+        }
+
         val customById = snap.customCategories.associateBy { it.id }
         val hiddenIds = snap.categoryEdits.filterValues { it.hidden }.keys
         val orderedIds = ItemClassifier.computeOrderedCategories(
@@ -112,7 +127,8 @@ class CartSmartViewModel(
             it.id to it.name.lowercase()
         }
 
-        val openItems = snap.items.filter { it.status == ItemStatus.NEEDS_ACTION }
+        val activeItems = snap.items.filter { it.listId == activeList.id }
+        val openItems = activeItems.filter { it.status == ItemStatus.NEEDS_ACTION }
         val inCartCount = openItems.count { it.inCart }
 
         val itemsByCategory = openItems.groupBy { item ->
@@ -133,7 +149,7 @@ class CartSmartViewModel(
 
         val openKeys = openItems.map { ItemClassifier.normalizeKey(it.summary) }.toSet()
         val seenHistory = HashSet<String>()
-        val recentHistory = snap.items
+        val recentHistory = activeItems
             .asReversed()
             .filter { it.status == ItemStatus.COMPLETED }
             .filter { item ->
@@ -168,9 +184,15 @@ class CartSmartViewModel(
 
         val editingItem = ui.editingItemId?.let { id -> snap.items.firstOrNull { it.id == id } }
 
+        val learnedEntries = snap.learned.entries
+            .sortedBy { it.key }
+            .map { (k, catId) -> LearnedEntryUi(k, resolveCategoryInfo(catId)) }
+
         return CartSmartUiState(
             destination = ui.destination,
             settings = settings,
+            lists = listsUi,
+            activeList = activeList,
             groups = groups,
             orderedCategories = orderedInfos,
             hiddenCategories = hiddenInfos,
@@ -180,6 +202,7 @@ class CartSmartViewModel(
             openCount = openItems.size,
             inCartCount = inCartCount,
             learned = snap.learned,
+            learnedEntries = learnedEntries,
             queryText = ui.queryText,
             previewCategory = previewCategory,
             pendingCategoryOverride = ui.pendingCategoryOverride,
@@ -200,12 +223,64 @@ class CartSmartViewModel(
         }
     }
 
+    // Multi-list management
+    fun selectList(listId: String) {
+        viewModelScope.launch {
+            settingsRepository.setActiveListId(listId)
+            transient.update {
+                it.copy(
+                    queryText = "",
+                    pendingCategoryOverride = null,
+                    showQuickCategoryPicker = false,
+                    showAllHistory = false,
+                )
+            }
+        }
+    }
+
+    fun createList(name: String, icon: String) {
+        viewModelScope.launch {
+            val newId = repository.createList(name, icon)
+            if (newId != null) {
+                settingsRepository.setActiveListId(newId)
+                showSnackbar("Liste „${name.trim()}“ erstellt")
+            }
+        }
+    }
+
+    fun updateList(listId: String, name: String, icon: String) {
+        viewModelScope.launch {
+            repository.updateList(listId, name, icon)
+        }
+    }
+
+    fun deleteList(listId: String) {
+        viewModelScope.launch {
+            val fallbackId = repository.deleteList(listId)
+            if (fallbackId != null && uiState.value.activeList.id == listId) {
+                settingsRepository.setActiveListId(fallbackId)
+            }
+            showSnackbar("Liste gelöscht")
+        }
+    }
+
+    // Composer & voice input
     fun onQueryChanged(value: String) {
         transient.update {
             it.copy(
                 queryText = value,
                 pendingCategoryOverride = if (value.isBlank()) null else it.pendingCategoryOverride,
                 showQuickCategoryPicker = if (value.isBlank()) false else it.showQuickCategoryPicker,
+            )
+        }
+    }
+
+    fun clearQuery() {
+        transient.update {
+            it.copy(
+                queryText = "",
+                pendingCategoryOverride = null,
+                showQuickCategoryPicker = false,
             )
         }
     }
@@ -228,6 +303,7 @@ class CartSmartViewModel(
         val text = (explicitText ?: current.queryText).trim()
         if (text.isEmpty()) return
 
+        val activeListId = uiState.value.activeList.id
         val overrideCat = if (explicitText == null) current.pendingCategoryOverride else null
         transient.update {
             it.copy(
@@ -238,7 +314,7 @@ class CartSmartViewModel(
         }
 
         viewModelScope.launch {
-            when (val outcome = repository.addOrUpdateItem(text, overrideCat)) {
+            when (val outcome = repository.addOrUpdateItem(activeListId, text, overrideCat)) {
                 is AddItemOutcome.UpdatedExisting -> {
                     flashItem(outcome.itemId)
                     showSnackbar("Aktualisiert: ${outcome.summary}")
@@ -249,6 +325,25 @@ class CartSmartViewModel(
                 }
                 is AddItemOutcome.Added, is AddItemOutcome.Reactivated, null -> Unit
             }
+        }
+    }
+
+    fun submitSpokenText(spoken: String) {
+        val parts = spoken
+            .split(Regex("[,;]+"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return
+        if (parts.size == 1) {
+            submitNewItem(parts.first())
+            return
+        }
+        val activeListId = uiState.value.activeList.id
+        viewModelScope.launch {
+            parts.forEach { part ->
+                repository.addOrUpdateItem(activeListId, part)
+            }
+            showSnackbar("${parts.size} Artikel per Sprache hinzugefügt")
         }
     }
 
@@ -275,8 +370,9 @@ class CartSmartViewModel(
     }
 
     fun checkoutInCart() {
+        val listId = uiState.value.activeList.id
         viewModelScope.launch {
-            val completedIds = repository.checkoutInCart()
+            val completedIds = repository.checkoutInCart(listId)
             if (completedIds.isNotEmpty()) {
                 val label = if (completedIds.size == 1) {
                     "1 Artikel abgehakt"
@@ -297,7 +393,8 @@ class CartSmartViewModel(
     }
 
     fun clearCart() {
-        viewModelScope.launch { repository.clearCart() }
+        val listId = uiState.value.activeList.id
+        viewModelScope.launch { repository.clearCart(listId) }
     }
 
     fun openEditItem(itemId: String) {
@@ -313,21 +410,33 @@ class CartSmartViewModel(
         newSummary: String,
         newNote: String,
         selectedCategoryId: String,
+        targetListId: String? = null,
         resetLearned: Boolean = false,
     ) {
         closeEditItem()
         viewModelScope.launch {
-            repository.updateItem(itemId, newSummary, newNote, selectedCategoryId, resetLearned)
+            repository.updateItem(itemId, newSummary, newNote, selectedCategoryId, targetListId, resetLearned)
         }
-    }
-
-    fun unlearnItem(summary: String) {
-        viewModelScope.launch { repository.unlearnItem(summary) }
     }
 
     fun deleteItem(itemId: String) {
         closeEditItem()
         viewModelScope.launch { repository.deleteItem(itemId) }
+    }
+
+    fun removeFromHistory(item: ShoppingItem) {
+        viewModelScope.launch {
+            repository.deleteItem(item.id)
+            showSnackbar("„${item.summary}“ aus dem Verlauf entfernt")
+        }
+    }
+
+    fun clearActiveListHistory() {
+        val listId = uiState.value.activeList.id
+        viewModelScope.launch {
+            repository.clearHistoryForList(listId)
+            showSnackbar("Verlauf geleert")
+        }
     }
 
     fun reorderItemsInCategory(orderedItemIds: List<String>) {
@@ -336,16 +445,11 @@ class CartSmartViewModel(
         }
     }
 
-    fun moveItemInCategory(itemId: String, direction: Int, categoryItemIds: List<String>) {
-        viewModelScope.launch {
-            repository.moveItemWithinCategory(itemId, direction, categoryItemIds)
-        }
-    }
-
     fun toggleShowAllHistory() {
         transient.update { it.copy(showAllHistory = !it.showAllHistory) }
     }
 
+    // Store route & categories
     fun moveCategory(categoryId: String, direction: Int) {
         val currentOrder = uiState.value.orderedCategories.map { it.id }.toMutableList()
         val idx = currentOrder.indexOf(categoryId)
@@ -354,6 +458,10 @@ class CartSmartViewModel(
         val moved = currentOrder.removeAt(idx)
         currentOrder.add(target, moved)
         viewModelScope.launch { repository.saveCategoryOrder(currentOrder) }
+    }
+
+    fun saveCategoryOrder(orderedIds: List<String>) {
+        viewModelScope.launch { repository.saveCategoryOrder(orderedIds) }
     }
 
     fun saveCategory(editingId: String?, name: String, icon: String, colorHex: String) {
@@ -378,12 +486,29 @@ class CartSmartViewModel(
         viewModelScope.launch { repository.restoreCategory(categoryId) }
     }
 
+    // Learned overrides management
+    fun removeLearnedKey(itemKey: String) {
+        viewModelScope.launch { repository.removeLearnedKey(itemKey) }
+    }
+
+    fun clearAllLearned() {
+        viewModelScope.launch {
+            repository.clearAllLearned()
+            showSnackbar("Alle gelernten Zuordnungen zurückgesetzt")
+        }
+    }
+
+    // Settings
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { settingsRepository.setThemeMode(mode) }
     }
 
     fun setDynamicColor(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setDynamicColor(enabled) }
+    }
+
+    fun setShowHeaderProgress(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setShowHeaderProgress(enabled) }
     }
 
     fun setShowHistory(enabled: Boolean) {
@@ -398,6 +523,26 @@ class CartSmartViewModel(
         viewModelScope.launch { settingsRepository.setCompactMode(enabled) }
     }
 
+    // Sharing & Offline Sync
+    fun formatActiveListAsPlainText(): String {
+        val current = uiState.value
+        val sb = StringBuilder()
+        sb.append("${current.activeList.icon} ${current.activeList.name}\n")
+        if (current.groups.isEmpty()) {
+            sb.append("Alles erledigt!")
+            return sb.toString()
+        }
+        for (group in current.groups) {
+            sb.append("\n${group.category.icon} ${group.category.name}\n")
+            for (item in group.items) {
+                val mark = if (item.inCart) "☑" else "☐"
+                val noteSuffix = if (item.note.isNotBlank()) " (${item.note})" else ""
+                sb.append("$mark ${item.summary}$noteSuffix\n")
+            }
+        }
+        return sb.toString().trim()
+    }
+
     suspend fun exportBackupJson(): String = repository.exportBackupJson()
 
     fun importBackupJson(rawJson: String, merge: Boolean) {
@@ -405,7 +550,7 @@ class CartSmartViewModel(
             runCatching { repository.importBackupJson(rawJson, merge) }
                 .onSuccess { summary ->
                     val modeText = if (summary.merged) "zusammengeführt" else "wiederhergestellt"
-                    showSnackbar("Offline-Sync $modeText (${summary.itemCount} Artikel)")
+                    showSnackbar("Offline-Sync $modeText (${summary.listCount} Listen, ${summary.itemCount} Artikel)")
                 }
                 .onFailure { err ->
                     showSnackbar("Import fehlgeschlagen: ${err.message ?: "Ungültige Datei"}")

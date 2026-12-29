@@ -1,15 +1,50 @@
 package com.keesedip.cartsmart.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.keesedip.cartsmart.domain.model.CategoryEdit
 import com.keesedip.cartsmart.domain.model.CustomCategory
+import com.keesedip.cartsmart.domain.model.DEFAULT_LIST_ICON
+import com.keesedip.cartsmart.domain.model.DEFAULT_LIST_ID
 import com.keesedip.cartsmart.domain.model.ItemStatus
 import com.keesedip.cartsmart.domain.model.ShoppingItem
+import com.keesedip.cartsmart.domain.model.ShoppingList
 
-@Entity(tableName = "shopping_items")
+@Entity(tableName = "shopping_lists")
+data class ShoppingListEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val icon: String = DEFAULT_LIST_ICON,
+    val sortOrder: Int = 0,
+    val createdAt: Long = 0L,
+) {
+    fun toDomain(): ShoppingList = ShoppingList(
+        id = id,
+        name = name,
+        icon = icon,
+        sortOrder = sortOrder,
+        createdAt = createdAt,
+    )
+
+    companion object {
+        fun fromDomain(list: ShoppingList): ShoppingListEntity = ShoppingListEntity(
+            id = list.id,
+            name = list.name,
+            icon = list.icon,
+            sortOrder = list.sortOrder,
+            createdAt = list.createdAt,
+        )
+    }
+}
+
+@Entity(
+    tableName = "shopping_items",
+    indices = [Index(value = ["listId"])],
+)
 data class ShoppingItemEntity(
     @PrimaryKey val id: String,
+    val listId: String = DEFAULT_LIST_ID,
     val summary: String,
     val note: String = "",
     val status: String = ItemStatus.NEEDS_ACTION.name,
@@ -19,6 +54,7 @@ data class ShoppingItemEntity(
 ) {
     fun toDomain(): ShoppingItem = ShoppingItem(
         id = id,
+        listId = listId,
         summary = summary,
         note = note,
         status = runCatching { ItemStatus.valueOf(status) }.getOrDefault(ItemStatus.NEEDS_ACTION),
@@ -30,6 +66,7 @@ data class ShoppingItemEntity(
     companion object {
         fun fromDomain(item: ShoppingItem): ShoppingItemEntity = ShoppingItemEntity(
             id = item.id,
+            listId = item.listId,
             summary = item.summary,
             note = item.note,
             status = item.status.name,

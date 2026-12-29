@@ -12,15 +12,17 @@ Entwickelt als eigenständige native Android-App auf Basis von [HA-CartSmart](ht
 ## Funktionen
 
 - **Liquid Bento Glass Design (Hell & Dunkel)** — moderne, halbtransparente Glas-Karten auf sanftem Mesh-Hintergrund, schwebende Such-/Eingabekapsel und ergonomisches **Einhand-Glas-Dock** ganz unten (optional Material You ab Android 12)
+- **Mehrere Einkaufslisten** — beliebig viele Listen (z. B. *Supermarkt*, *Drogerie*, *Baumarkt*) mit eigenem Icon anlegen, umbenennen, wechseln, löschen und Artikel zwischen Listen verschieben
+- **Spracheingabe** — Mikrofon-Button in der Eingabekapsel zum schnellen Diktieren neuer Artikel (auch mehrere durch Komma getrennt)
 - **Einzelne Produktsymbolbilder** — über 150 lokale Produktsymbole (🍎 Äpfel, 🍅 Tomaten, 🥛 Milch, 🥩 Hackfleisch, 🥖 Brot, 🫧 Spülmaschinentabs u. v. m.) in abgerundeten Glas-Kacheln neben jedem Artikel
-- **Drag & Drop innerhalb der Kategorien** — Produkte direkt am `⋮⋮`-Griff mit Haptic Feedback und sanfter Anhebe-Animation neu anordnen
+- **Drag & Drop überall** — Produkte innerhalb einer Kategorie **und** Kategorien im Ladenweg direkt am `⋮⋮`-Griff mit Haptic Feedback und sanfter Anhebe-Animation sortieren (plus ▲/▼-Tasten)
 - **Automatische lokale Kategorisierung** — 17 Standardkategorien mit Icons, Farben und umfangreicher deutscher Wortliste (100 % lokal, keine KI/Cloud)
 - **Live-Kategorievorschau & Autovervollständigung** — erkannte Kategorie direkt beim Tippen sehen, bei Bedarf vorab ändern oder Vorschläge aus „Schon mal gekauft“ übernehmen
 - **Mengen-Badges & Artikelnotizen** — voran- und nachgestellte Mengen (`2 l Milch`, `500g Hackfleisch`, `Sahne 2x`, `1/2 Brot`) werden als saubere Pill rechts neben dem Artikel dargestellt; optionale Notizen direkt pro Artikel
-- **Lernfähige Zuordnung** — manuelle Kategoriewahl wird gemerkt und lässt sich jederzeit wieder auf die automatische Erkennung zurücksetzen
-- **Ladenweg & Kategorieverwaltung** — Reihenfolge für deinen Supermarkt sortieren (`▲`/`▼`), eigene Kategorien mit 18 Farben & 50 Emojis anlegen, Standardkategorien bearbeiten, ausblenden, wiederherstellen oder auf Standard zurücksetzen
-- **Einkaufswagen & Abschluss mit Rückgängig** — Fortschrittsbalken im Kopf-Badge, einklappbare Kategorien, daumenfreundliche Zeilen, „Wagen leeren“ und „Einkauf abschließen“ mit Rückgängig-Snackbar
-- **Offline-First & Offline-Sync (JSON)** — lokale Room-SQLite-Datenbank; Liste, Ladenweg & gelernte Kategorien jederzeit als `.json` teilen, sichern, geräteübergreifend **zusammenführen (Merge)** oder komplett wiederherstellen
+- **Lernfähige Zuordnung & Verlauf-Verwaltung** — alle gelernten Zuordnungen in den Optionen einsehen, einzeln verlernen oder zurücksetzen; „Schon mal gekauft“-Einträge per langem Druck entfernen oder komplett leeren
+- **Kategorieverwaltung** — eigene Kategorien mit 18 Farben & 50 Emojis anlegen, Standardkategorien bearbeiten, ausblenden, wiederherstellen oder auf Standard zurücksetzen
+- **Einkaufswagen & Abschluss mit Rückgängig** — optionaler Fortschrittsbalken im Kopf-Badge, einklappbare Kategorien, daumenfreundliche Zeilen, „Wagen leeren“ und „Einkauf abschließen“ mit Rückgängig-Snackbar
+- **Teilen, Offline-First & Offline-Sync (JSON)** — lokale Room-SQLite-Datenbank (verlustfreie Migration); aktuelle Liste als Text teilen oder alle Listen, Ladenweg & gelernte Kategorien als `.json` teilen, sichern, geräteübergreifend **zusammenführen (Merge)** oder wiederherstellen
 
 ---
 

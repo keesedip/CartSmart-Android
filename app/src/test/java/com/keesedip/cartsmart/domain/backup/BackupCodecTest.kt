@@ -2,8 +2,10 @@ package com.keesedip.cartsmart.domain.backup
 
 import com.keesedip.cartsmart.domain.model.CartSmartBackup
 import com.keesedip.cartsmart.domain.model.CustomCategory
+import com.keesedip.cartsmart.domain.model.DEFAULT_LIST_ID
 import com.keesedip.cartsmart.domain.model.ItemStatus
 import com.keesedip.cartsmart.domain.model.ShoppingItem
+import com.keesedip.cartsmart.domain.model.ShoppingList
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -11,20 +13,34 @@ import org.junit.Test
 class BackupCodecTest {
 
     @Test
-    fun roundTripsBackupJsonCleanly() {
+    fun roundTripsBackupV2WithMultipleLists() {
         val original = CartSmartBackup(
-            version = 1,
+            version = 2,
             exportedAt = 1_700_000_000_000L,
+            lists = listOf(
+                ShoppingList(id = DEFAULT_LIST_ID, name = "Einkaufsliste", icon = "🛒", sortOrder = 0),
+                ShoppingList(id = "l_drogerie", name = "Drogerie", icon = "🧴", sortOrder = 1),
+            ),
             items = listOf(
                 ShoppingItem(
                     id = "1",
+                    listId = DEFAULT_LIST_ID,
                     summary = "2 l Milch",
                     note = "Bio 3,5 %",
                     status = ItemStatus.NEEDS_ACTION,
                     inCart = true,
                     sortOrder = 0,
                     updatedAt = 100L,
-                )
+                ),
+                ShoppingItem(
+                    id = "2",
+                    listId = "l_drogerie",
+                    summary = "Shampoo",
+                    status = ItemStatus.NEEDS_ACTION,
+                    inCart = false,
+                    sortOrder = 0,
+                    updatedAt = 120L,
+                ),
             ),
             learned = mapOf("hafermilch" to "Getränke"),
             order = listOf("Obst/Gemüse", "Kühltheke"),
@@ -39,19 +55,44 @@ class BackupCodecTest {
     }
 
     @Test
-    fun mergesOfflineBackupsByNewestTimestamp() {
+    fun decodesLegacyV1BackupWithoutListsCleanly() {
+        val legacyJson = """
+            {
+              "version": 1,
+              "exportedAt": 1700000000000,
+              "items": [
+                {"id": "1", "summary": "Milch", "note": "", "status": "NEEDS_ACTION", "inCart": false, "sortOrder": 0, "updatedAt": 100}
+              ],
+              "learned": {"hafermilch": "Getränke"},
+              "order": ["Kühltheke"]
+            }
+        """.trimIndent()
+
+        val decoded = BackupCodec.decode(legacyJson)
+        assertEquals(1, decoded.items.size)
+        assertEquals(DEFAULT_LIST_ID, decoded.items.first().listId)
+        assertTrue(decoded.lists.isEmpty())
+    }
+
+    @Test
+    fun mergesOfflineBackupsAcrossListsByNewestTimestamp() {
         val local = CartSmartBackup(
+            lists = listOf(ShoppingList(id = DEFAULT_LIST_ID, name = "Einkaufsliste", icon = "🛒")),
             items = listOf(
-                ShoppingItem(id = "l1", summary = "1 l Milch", inCart = false, updatedAt = 100L),
-                ShoppingItem(id = "l2", summary = "Brot", inCart = false, updatedAt = 200L),
+                ShoppingItem(id = "l1", listId = DEFAULT_LIST_ID, summary = "1 l Milch", inCart = false, updatedAt = 100L),
+                ShoppingItem(id = "l2", listId = DEFAULT_LIST_ID, summary = "Brot", inCart = false, updatedAt = 200L),
             ),
             learned = mapOf("hafermilch" to "Getränke"),
             order = listOf("Obst/Gemüse"),
         )
         val incoming = CartSmartBackup(
+            lists = listOf(
+                ShoppingList(id = DEFAULT_LIST_ID, name = "Einkaufsliste", icon = "🛒"),
+                ShoppingList(id = "l_baumarkt", name = "Baumarkt", icon = "🔧"),
+            ),
             items = listOf(
-                ShoppingItem(id = "r1", summary = "2 l Milch", inCart = true, updatedAt = 300L),
-                ShoppingItem(id = "r2", summary = "Kaffee", inCart = false, updatedAt = 250L),
+                ShoppingItem(id = "r1", listId = DEFAULT_LIST_ID, summary = "2 l Milch", inCart = true, updatedAt = 300L),
+                ShoppingItem(id = "r2", listId = "l_baumarkt", summary = "Schrauben", inCart = false, updatedAt = 250L),
             ),
             learned = mapOf("tofu" to "Kühltheke"),
             order = listOf("Kühltheke"),
@@ -59,11 +100,14 @@ class BackupCodecTest {
         )
 
         val merged = BackupCodec.merge(local, incoming)
+        assertEquals(2, merged.lists.size)
         assertEquals(3, merged.items.size)
         val milk = merged.items.first { it.summary.contains("Milch") }
         assertEquals("l1", milk.id)
         assertEquals("2 l Milch", milk.summary)
         assertTrue(milk.inCart)
+        val screws = merged.items.first { it.summary == "Schrauben" }
+        assertEquals("l_baumarkt", screws.listId)
         assertEquals(mapOf("hafermilch" to "Getränke", "tofu" to "Kühltheke"), merged.learned)
         assertEquals(listOf("Obst/Gemüse", "Kühltheke"), merged.order)
         assertEquals(1, merged.customCategories.size)

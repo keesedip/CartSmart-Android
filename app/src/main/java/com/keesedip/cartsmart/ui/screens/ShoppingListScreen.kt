@@ -4,9 +4,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,14 +36,17 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.RemoveShoppingCart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -97,10 +102,12 @@ import com.keesedip.cartsmart.domain.classifier.ProductIconResolver
 import com.keesedip.cartsmart.domain.model.CategoryInfo
 import com.keesedip.cartsmart.domain.model.FALLBACK_CATEGORY
 import com.keesedip.cartsmart.domain.model.ShoppingItem
+import com.keesedip.cartsmart.domain.model.ShoppingList
 import com.keesedip.cartsmart.ui.state.AppDestination
 import com.keesedip.cartsmart.ui.state.CartSmartUiState
 import com.keesedip.cartsmart.ui.state.CartSmartViewModel
 import com.keesedip.cartsmart.ui.state.CategoryGroupUi
+import com.keesedip.cartsmart.ui.state.ShoppingListUi
 import com.keesedip.cartsmart.ui.theme.BrandEmerald
 import com.keesedip.cartsmart.ui.theme.BrandEmeraldDeep
 import com.keesedip.cartsmart.ui.theme.LiquidGlassBackground
@@ -111,16 +118,23 @@ import com.keesedip.cartsmart.ui.theme.ProductIconTile
 import com.keesedip.cartsmart.ui.theme.glassBorderBrush
 import com.keesedip.cartsmart.ui.theme.parseHexColor
 
-@OptIn(ExperimentalLayoutApi::class)
+private val LIST_ICON_CHOICES = listOf(
+    "🛒", "🏪", "🧴", "🔧", "🏠", "🎉", "🏕️", "🐾", "💊", "🌱", "🎁", "📋",
+)
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun ShoppingListScreen(
     state: CartSmartUiState,
     viewModel: CartSmartViewModel,
+    onStartVoiceInput: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val compact = state.settings.compactMode
     val isDark = LocalIsDarkTheme.current
+    val haptics = LocalHapticFeedback.current
     val inputFocusRequester = remember { FocusRequester() }
+    var showListsDialog by remember { mutableStateOf(false) }
 
     LiquidGlassBackground(modifier = modifier) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -129,7 +143,7 @@ fun ShoppingListScreen(
                     .fillMaxSize()
                     .statusBarsPadding(),
             ) {
-                // Minimalist Liquid Bento Header
+                // Minimalist Liquid Bento Header with Multi-List Switcher
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -140,50 +154,76 @@ fun ShoppingListScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text = "Einkaufsliste",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.5).sp,
-                        )
-
-                        // Floating Glass Progress Pill ("2 / 6 im Wagen")
-                        LiquidGlassCard(
-                            shape = RoundedCornerShape(99.dp),
-                            shadowElevation = if (isDark) 2.dp else 5.dp,
+                        // Tappable List Title Switcher
+                        Row(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { showListsDialog = true }
+                                .padding(end = 6.dp, top = 2.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
+                            Text(
+                                text = state.activeList.icon,
+                                fontSize = 24.sp,
+                            )
+                            Text(
+                                text = state.activeList.name,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.4).sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Liste wechseln oder anlegen",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+
+                        // Optional Floating Glass Progress Pill
+                        if (state.settings.showHeaderProgress) {
+                            Spacer(Modifier.width(8.dp))
+                            LiquidGlassCard(
+                                shape = RoundedCornerShape(99.dp),
+                                shadowElevation = if (isDark) 2.dp else 5.dp,
                             ) {
-                                val summaryText = if (state.inCartCount > 0) {
-                                    "${state.inCartCount} / ${state.openCount} im Wagen"
-                                } else if (state.openCount == 1) {
-                                    "1 Artikel"
-                                } else {
-                                    "${state.openCount} Artikel"
-                                }
-                                Text(
-                                    text = summaryText,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                if (state.openCount > 0) {
-                                    val progress by animateFloatAsState(
-                                        targetValue = state.inCartCount.toFloat() / state.openCount.toFloat(),
-                                        label = "pill_progress",
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    val summaryText = if (state.inCartCount > 0) {
+                                        "${state.inCartCount} / ${state.openCount} im Wagen"
+                                    } else if (state.openCount == 1) {
+                                        "1 Artikel"
+                                    } else {
+                                        "${state.openCount} Artikel"
+                                    }
+                                    Text(
+                                        text = summaryText,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                     )
-                                    Spacer(Modifier.height(4.dp))
-                                    LinearProgressIndicator(
-                                        progress = { progress },
-                                        modifier = Modifier
-                                            .width(96.dp)
-                                            .height(4.dp)
-                                            .clip(RoundedCornerShape(99.dp)),
-                                        color = BrandEmerald,
-                                        trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
-                                    )
+                                    if (state.openCount > 0) {
+                                        val progress by animateFloatAsState(
+                                            targetValue = state.inCartCount.toFloat() / state.openCount.toFloat(),
+                                            label = "pill_progress",
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        LinearProgressIndicator(
+                                            progress = { progress },
+                                            modifier = Modifier
+                                                .width(92.dp)
+                                                .height(4.dp)
+                                                .clip(RoundedCornerShape(99.dp)),
+                                            color = BrandEmerald,
+                                            trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -191,7 +231,7 @@ fun ShoppingListScreen(
 
                     Spacer(Modifier.height(12.dp))
 
-                    // Floating Liquid Glass Search & Quick-Add Capsule
+                    // Floating Liquid Glass Search, Voice & Quick-Add Capsule
                     LiquidGlassCard(
                         shape = RoundedCornerShape(99.dp),
                         shadowElevation = if (isDark) 2.dp else 6.dp,
@@ -239,21 +279,47 @@ fun ShoppingListScreen(
                                 )
                             }
 
-                            // Live Category Preview Pill (tappable to override category before adding)
-                            state.previewCategory?.let { cat ->
-                                val catColor = parseHexColor(cat.colorHex)
-                                LiquidGlassPill(
-                                    onClick = viewModel::toggleQuickCategoryPicker,
-                                    accentTint = catColor,
-                                    modifier = Modifier.padding(end = 6.dp),
+                            if (state.queryText.isEmpty()) {
+                                // Voice input button (native equivalent to HA Assist)
+                                IconButton(
+                                    onClick = onStartVoiceInput,
+                                    modifier = Modifier.size(36.dp),
                                 ) {
-                                    Text(
-                                        text = "${cat.icon} ${cat.name}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    Icon(
+                                        imageVector = Icons.Rounded.Mic,
+                                        contentDescription = "Spracheingabe",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            } else {
+                                // Live Category Preview Pill (tappable to override category before adding)
+                                state.previewCategory?.let { cat ->
+                                    val catColor = parseHexColor(cat.colorHex)
+                                    LiquidGlassPill(
+                                        onClick = viewModel::toggleQuickCategoryPicker,
+                                        accentTint = catColor,
+                                        modifier = Modifier.padding(end = 4.dp),
+                                    ) {
+                                        Text(
+                                            text = "${cat.icon} ${cat.name}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = viewModel::clearQuery,
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Eingabe leeren",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }
@@ -369,7 +435,7 @@ fun ShoppingListScreen(
                         start = 14.dp,
                         end = 14.dp,
                         top = 4.dp,
-                        bottom = 112.dp, // Clearance for floating thumb dock
+                        bottom = 112.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp),
                 ) {
@@ -386,7 +452,7 @@ fun ShoppingListScreen(
                                         .padding(vertical = 36.dp, horizontal = 20.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
-                                    Text(text = "🛒", fontSize = 40.sp)
+                                    Text(text = state.activeList.icon, fontSize = 40.sp)
                                     Spacer(Modifier.height(10.dp))
                                     Text(
                                         text = "Alles erledigt!",
@@ -395,7 +461,7 @@ fun ShoppingListScreen(
                                     )
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        text = "Füge oben einen Artikel hinzu oder wähle aus „Schon mal gekauft“.",
+                                        text = "Füge oben einen Artikel per Text oder Mikrofon hinzu.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -405,7 +471,7 @@ fun ShoppingListScreen(
                     } else {
                         items(
                             items = state.groups,
-                            key = { it.category.id },
+                            key = { "${state.activeList.id}_${it.category.id}" },
                         ) { group ->
                             BentoGlassCategoryCard(
                                 group = group,
@@ -451,7 +517,7 @@ fun ShoppingListScreen(
                         }
                     }
 
-                    // "Schon mal gekauft" glass chips
+                    // "Schon mal gekauft" glass chips (tap = add again, long-press = remove from history)
                     if (state.settings.showHistory && state.recentHistory.isNotEmpty()) {
                         item(key = "history") {
                             Column(modifier = Modifier.padding(top = 4.dp)) {
@@ -460,12 +526,18 @@ fun ShoppingListScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    Text(
-                                        text = "Schon mal gekauft",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(start = 4.dp),
-                                    )
+                                    Column(modifier = Modifier.padding(start = 4.dp)) {
+                                        Text(
+                                            text = "Schon mal gekauft",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            text = "Antippen zum Hinzufügen · gedrückt halten zum Entfernen",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                     if (state.recentHistory.size > 10) {
                                         TextButton(
                                             onClick = viewModel::toggleShowAllHistory,
@@ -481,7 +553,7 @@ fun ShoppingListScreen(
                                         }
                                     }
                                 }
-                                Spacer(Modifier.height(6.dp))
+                                Spacer(Modifier.height(8.dp))
                                 val visibleHistory = if (state.showAllHistory) {
                                     state.recentHistory
                                 } else {
@@ -496,7 +568,15 @@ fun ShoppingListScreen(
                                             ProductIconResolver.resolveIcon(item.summary, "＋")
                                         }
                                         LiquidGlassPill(
-                                            onClick = { viewModel.submitNewItem(item.summary) },
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(99.dp))
+                                                .combinedClickable(
+                                                    onClick = { viewModel.submitNewItem(item.summary) },
+                                                    onLongClick = {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        viewModel.removeFromHistory(item)
+                                                    },
+                                                ),
                                         ) {
                                             Text(
                                                 text = "$icon ${item.summary}",
@@ -526,16 +606,211 @@ fun ShoppingListScreen(
         }
     }
 
-    // Edit Item Modal
+    // Multi-List Switcher & Manager Dialog
+    if (showListsDialog) {
+        ListsManagerDialog(
+            lists = state.lists,
+            activeListId = state.activeList.id,
+            onDismiss = { showListsDialog = false },
+            onSelectList = { id ->
+                viewModel.selectList(id)
+                showListsDialog = false
+            },
+            onCreateList = { name, icon ->
+                viewModel.createList(name, icon)
+                showListsDialog = false
+            },
+            onUpdateList = { id, name, icon ->
+                viewModel.updateList(id, name, icon)
+            },
+            onDeleteList = { id ->
+                viewModel.deleteList(id)
+            },
+        )
+    }
+
+    // Edit Item Modal (with optional Move to Another List)
     state.editingItem?.let { item ->
         EditItemDialog(
             item = item,
             categories = state.orderedCategories,
+            lists = state.lists.map { it.list },
             learned = state.learned,
             onDismiss = viewModel::closeEditItem,
             onDelete = { viewModel.deleteItem(item.id) },
-            onSave = { name, note, catId, resetLearned ->
-                viewModel.saveEditItem(item.id, name, note, catId, resetLearned)
+            onSave = { name, note, catId, targetListId, resetLearned ->
+                viewModel.saveEditItem(item.id, name, note, catId, targetListId, resetLearned)
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ListsManagerDialog(
+    lists: List<ShoppingListUi>,
+    activeListId: String,
+    onDismiss: () -> Unit,
+    onSelectList: (String) -> Unit,
+    onCreateList: (String, String) -> Unit,
+    onUpdateList: (String, String, String) -> Unit,
+    onDeleteList: (String) -> Unit,
+) {
+    var editingList by remember { mutableStateOf<ShoppingList?>(null) }
+    var nameInput by remember { mutableStateOf("") }
+    var iconInput by remember { mutableStateOf("🛒") }
+    var pendingDelete by remember { mutableStateOf<ShoppingList?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Einkaufslisten") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                lists.forEach { entry ->
+                    val isSelected = entry.list.id == activeListId
+                    Surface(
+                        onClick = { onSelectList(entry.list.id) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) {
+                            BrandEmerald.copy(alpha = 0.16f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        },
+                        border = if (isSelected) BorderStroke(1.5.dp, BrandEmerald) else null,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(text = entry.list.icon, fontSize = 20.sp)
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.list.name,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (entry.openCount == 1) "1 offener Artikel" else "${entry.openCount} offene Artikel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    editingList = entry.list
+                                    nameInput = entry.list.name
+                                    iconInput = entry.list.icon
+                                },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = "Umbenennen", modifier = Modifier.size(17.dp))
+                            }
+                            if (lists.size > 1) {
+                                IconButton(
+                                    onClick = { pendingDelete = entry.list },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "Löschen",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                Text(
+                    text = if (editingList == null) "Neue Liste anlegen" else "Liste bearbeiten",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { if (it.length <= 40) nameInput = it },
+                        placeholder = { Text("z. B. Drogerie, Baumarkt") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        onClick = {
+                            val trimmed = nameInput.trim()
+                            if (trimmed.isNotEmpty()) {
+                                val target = editingList
+                                if (target == null) {
+                                    onCreateList(trimmed, iconInput)
+                                } else {
+                                    onUpdateList(target.id, trimmed, iconInput)
+                                    editingList = null
+                                    nameInput = ""
+                                    iconInput = "🛒"
+                                }
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandEmerald),
+                    ) {
+                        Icon(
+                            imageVector = if (editingList == null) Icons.Default.Add else Icons.Default.Check,
+                            contentDescription = "Speichern",
+                        )
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    LIST_ICON_CHOICES.forEach { emoji ->
+                        val active = emoji == iconInput
+                        Surface(
+                            onClick = { iconInput = emoji },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (active) BrandEmerald.copy(alpha = 0.2f) else Color.Transparent,
+                            border = if (active) BorderStroke(1.dp, BrandEmerald) else null,
+                        ) {
+                            Text(text = emoji, fontSize = 18.sp, modifier = Modifier.padding(5.dp))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Schließen")
+            }
+        },
+    )
+
+    pendingDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Liste löschen?") },
+            text = { Text("Liste „${target.name}“ und alle darin enthaltenen Artikel wirklich löschen?") },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("Abbrechen") }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteList(target.id)
+                        pendingDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text("Löschen")
+                }
             },
         )
     }
@@ -803,7 +1078,6 @@ private fun BentoGlassCategoryCard(
                         .fillMaxWidth()
                         .padding(start = 8.dp, end = 8.dp, bottom = 10.dp),
                 ) {
-                    // Draggable unchecked items
                     localUnchecked.forEachIndexed { idx, item ->
                         if (idx > 0 && draggingItemId != item.id) {
                             HorizontalDivider(
@@ -871,7 +1145,6 @@ private fun BentoGlassCategoryCard(
                         )
                     }
 
-                    // Checked (in-cart) items below
                     checkedSource.forEachIndexed { idx, item ->
                         if (idx > 0 || localUnchecked.isNotEmpty()) {
                             HorizontalDivider(
@@ -951,7 +1224,6 @@ private fun BentoProductRow(
                 .padding(horizontal = 6.dp, vertical = if (compact) 6.dp else 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Check Circle
             Box(
                 modifier = Modifier
                     .size(34.dp)
@@ -988,7 +1260,6 @@ private fun BentoProductRow(
 
             Spacer(Modifier.width(6.dp))
 
-            // Individual Product Symbol Glass Tile
             ProductIconTile(
                 icon = productIcon,
                 accentColor = catColor,
@@ -997,7 +1268,6 @@ private fun BentoProductRow(
 
             Spacer(Modifier.width(10.dp))
 
-            // Name & Note
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = parsed.name.ifEmpty { item.summary },
@@ -1018,7 +1288,6 @@ private fun BentoProductRow(
                 }
             }
 
-            // Right-aligned Quantity Pill (Mockup 3 style)
             if (parsed.quantity.isNotEmpty()) {
                 Spacer(Modifier.width(6.dp))
                 LiquidGlassPill {
@@ -1032,7 +1301,6 @@ private fun BentoProductRow(
                 }
             }
 
-            // Subtle Edit Button
             IconButton(
                 onClick = onEdit,
                 modifier = Modifier.size(32.dp),
@@ -1045,7 +1313,6 @@ private fun BentoProductRow(
                 )
             }
 
-            // 6-Dot Drag & Drop Grip Handle
             if (showDragHandle) {
                 Box(
                     modifier = Modifier
@@ -1114,10 +1381,11 @@ private fun BentoProductRow(
 private fun EditItemDialog(
     item: ShoppingItem,
     categories: List<CategoryInfo>,
+    lists: List<ShoppingList>,
     learned: Map<String, String>,
     onDismiss: () -> Unit,
     onDelete: () -> Unit,
-    onSave: (String, String, String, Boolean) -> Unit,
+    onSave: (String, String, String, String?, Boolean) -> Unit,
 ) {
     val orderedIds = remember(categories) { categories.map { it.id } }
     val initialCat = remember(item, learned, orderedIds) {
@@ -1129,12 +1397,16 @@ private fun EditItemDialog(
     var name by remember(item.id) { mutableStateOf(item.summary) }
     var note by remember(item.id) { mutableStateOf(item.note) }
     var selectedCatId by remember(item.id) { mutableStateOf(initialCat) }
+    var selectedListId by remember(item.id) { mutableStateOf(item.listId) }
     var resetLearned by remember(item.id) { mutableStateOf(false) }
-    var dropdownExpanded by remember { mutableStateOf(false) }
+    var catDropdownExpanded by remember { mutableStateOf(false) }
+    var listDropdownExpanded by remember { mutableStateOf(false) }
 
     val selectedCat = categories.firstOrNull { it.id == selectedCatId }
         ?: categories.firstOrNull { it.id == FALLBACK_CATEGORY }
         ?: categories.first()
+
+    val selectedList = lists.firstOrNull { it.id == selectedListId } ?: lists.firstOrNull()
 
     val previewIcon = remember(name, selectedCat.icon) {
         ProductIconResolver.resolveIcon(name, selectedCat.icon)
@@ -1173,8 +1445,8 @@ private fun EditItemDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 ExposedDropdownMenuBox(
-                    expanded = dropdownExpanded,
-                    onExpandedChange = { dropdownExpanded = !dropdownExpanded },
+                    expanded = catDropdownExpanded,
+                    onExpandedChange = { catDropdownExpanded = !catDropdownExpanded },
                 ) {
                     OutlinedTextField(
                         value = "${selectedCat.icon} ${selectedCat.name}",
@@ -1182,15 +1454,15 @@ private fun EditItemDialog(
                         readOnly = true,
                         label = { Text("Kategorie") },
                         trailingIcon = {
-                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = dropdownExpanded)
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = catDropdownExpanded)
                         },
                         modifier = Modifier
                             .menuAnchor(MenuAnchorType.PrimaryNotEditable)
                             .fillMaxWidth(),
                     )
                     ExposedDropdownMenu(
-                        expanded = dropdownExpanded,
-                        onDismissRequest = { dropdownExpanded = false },
+                        expanded = catDropdownExpanded,
+                        onDismissRequest = { catDropdownExpanded = false },
                     ) {
                         categories.forEach { cat ->
                             DropdownMenuItem(
@@ -1198,9 +1470,42 @@ private fun EditItemDialog(
                                 onClick = {
                                     selectedCatId = cat.id
                                     resetLearned = false
-                                    dropdownExpanded = false
+                                    catDropdownExpanded = false
                                 },
                             )
+                        }
+                    }
+                }
+                if (lists.size > 1 && selectedList != null) {
+                    ExposedDropdownMenuBox(
+                        expanded = listDropdownExpanded,
+                        onExpandedChange = { listDropdownExpanded = !listDropdownExpanded },
+                    ) {
+                        OutlinedTextField(
+                            value = "${selectedList.icon} ${selectedList.name}",
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Liste") },
+                            trailingIcon = {
+                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = listDropdownExpanded)
+                            },
+                            modifier = Modifier
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                .fillMaxWidth(),
+                        )
+                        ExposedDropdownMenu(
+                            expanded = listDropdownExpanded,
+                            onDismissRequest = { listDropdownExpanded = false },
+                        ) {
+                            lists.forEach { list ->
+                                DropdownMenuItem(
+                                    text = { Text("${list.icon} ${list.name}") },
+                                    onClick = {
+                                        selectedListId = list.id
+                                        listDropdownExpanded = false
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -1237,7 +1542,7 @@ private fun EditItemDialog(
             Button(
                 onClick = {
                     if (name.isNotBlank()) {
-                        onSave(name.trim(), note.trim(), selectedCatId, resetLearned)
+                        onSave(name.trim(), note.trim(), selectedCatId, selectedListId, resetLearned)
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = BrandEmerald),
