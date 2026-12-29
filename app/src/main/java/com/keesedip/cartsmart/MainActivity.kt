@@ -75,9 +75,12 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingInviteIntent(intent: Intent?) {
         val data = intent?.data ?: return
-        if (data.scheme.equals("cartsmart", ignoreCase = true) &&
+        val isCustomScheme = data.scheme.equals("cartsmart", ignoreCase = true) &&
             data.host.equals("join", ignoreCase = true)
-        ) {
+        val isHttpsInvite = data.scheme.equals("https", ignoreCase = true) &&
+            data.host.equals("keesedip.github.io", ignoreCase = true) &&
+            (data.path?.startsWith("/CartSmart-Android/join") == true)
+        if (isCustomScheme || isHttpsInvite) {
             viewModel.joinSharedListFromInput(data.toString())
         }
     }

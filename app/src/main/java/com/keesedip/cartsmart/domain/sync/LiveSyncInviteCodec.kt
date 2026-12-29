@@ -11,12 +11,16 @@ data class LiveSyncInvite(
 
     val deepLink: String
         get() = "cartsmart://join?r=$roomId&s=$inviteSecret"
+
+    val webLink: String
+        get() = "https://keesedip.github.io/CartSmart-Android/join/?r=$roomId&s=$inviteSecret"
 }
 
 /**
  * Cryptographic token generator and forgiving parser for CartSmart Messenger invite links/codes.
- * Accepts direct codes (`CS-ROOM-SECRET` or `ROOM-SECRET`), deep links (`cartsmart://join?r=...&s=...`),
- * or an entire pasted Messenger message containing either format.
+ * Accepts HTTPS share links (`https://keesedip.github.io/CartSmart-Android/join/?r=...&s=...`),
+ * deep links (`cartsmart://join?r=...&s=...`), direct codes (`CS-ROOM-SECRET` or `ROOM-SECRET`),
+ * or an entire pasted Messenger message containing any of these formats.
  */
 object LiveSyncInviteCodec {
 
@@ -26,12 +30,12 @@ object LiveSyncInviteCodec {
 
     private val secureRandom = SecureRandom()
     private val validTokenRegex = Regex("^[A-Za-z0-9_-]+$")
-    private val deepLinkRegex = Regex(
-        pattern = """cartsmart://join\?[^\s]*\br=([A-Za-z0-9_-]{8,32})[^\s]*\bs=([A-Za-z0-9_-]{16,64})""",
+    private val queryLinkRegex = Regex(
+        pattern = """(?:cartsmart://join|https?://[^\s/]+/CartSmart-Android/join/?)\?[^\s]*\br=([A-Za-z0-9_]{8,32})[^\s]*\bs=([A-Za-z0-9_]{16,64})""",
         option = RegexOption.IGNORE_CASE,
     )
-    private val deepLinkReverseRegex = Regex(
-        pattern = """cartsmart://join\?[^\s]*\bs=([A-Za-z0-9_-]{16,64})[^\s]*\br=([A-Za-z0-9_-]{8,32})""",
+    private val queryLinkReverseRegex = Regex(
+        pattern = """(?:cartsmart://join|https?://[^\s/]+/CartSmart-Android/join/?)\?[^\s]*\bs=([A-Za-z0-9_]{16,64})[^\s]*\br=([A-Za-z0-9_]{8,32})""",
         option = RegexOption.IGNORE_CASE,
     )
     private val prefixedCodeRegex = Regex(
@@ -50,10 +54,10 @@ object LiveSyncInviteCodec {
     fun buildMessengerShareText(listName: String, listIcon: String, invite: LiveSyncInvite): String = buildString {
         appendLine("$listIcon Gemeinsame CartSmart-Einkaufsliste „$listName“")
         appendLine()
-        appendLine("Tippe auf den Link oder füge diese Nachricht in CartSmart unter „Teilen → Beitreten“ ein:")
-        appendLine(invite.deepLink)
+        appendLine("Zum Beitreten einfach auf den Link tippen:")
+        appendLine(invite.webLink)
         appendLine()
-        appendLine("Einladungscode:")
+        appendLine("Alternativ Code in CartSmart unter „Teilen → Beitreten“ einfügen:")
         append(invite.code)
     }
 
@@ -61,10 +65,10 @@ object LiveSyncInviteCodec {
         if (rawInput.isNullOrBlank()) return null
         val trimmed = rawInput.trim()
 
-        deepLinkRegex.find(trimmed)?.let { m ->
+        queryLinkRegex.find(trimmed)?.let { m ->
             return validated(m.groupValues[1], m.groupValues[2])
         }
-        deepLinkReverseRegex.find(trimmed)?.let { m ->
+        queryLinkReverseRegex.find(trimmed)?.let { m ->
             return validated(m.groupValues[2], m.groupValues[1])
         }
         prefixedCodeRegex.find(trimmed)?.let { m ->

@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="theme-color" content="#1fa368" />
+  <title>CartSmart – Geteilter Einkaufsliste beitreten</title>
+  <style>
+    :root {
+      --bg1: #e6f1ec;
+      --bg2: #f0f5f6;
+      --card: rgba(255, 255, 255, 0.78);
+      --border: rgba(255, 255, 255, 0.92);
+      --text: #131b17;
+      --muted: #53635c;
+      --emerald: #1fa368;
+      --emerald-deep: #198754;
+      --code-bg: rgba(19, 27, 23, 0.06);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg1: #0a1014;
+        --bg2: #0e171d;
+        --card: rgba(23, 34, 41, 0.82);
+        --border: rgba(255, 255, 255, 0.14);
+        --text: #edf4f1;
+        --muted: #a9bac3;
+        --code-bg: rgba(255, 255, 255, 0.08);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 88% 8%, rgba(31, 163, 104, 0.24), transparent 52%),
+        radial-gradient(circle at 12% 88%, rgba(47, 163, 168, 0.20), transparent 52%),
+        linear-gradient(155deg, var(--bg1), var(--bg2));
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      padding: 28px 22px;
+      border-radius: 26px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.12);
+      text-align: center;
+    }
+    .icon {
+      width: 64px;
+      height: 64px;
+      margin: 0 auto 14px;
+      border-radius: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 34px;
+      background: linear-gradient(135deg, rgba(31, 163, 104, 0.22), rgba(25, 135, 84, 0.08));
+      border: 1px solid rgba(31, 163, 104, 0.35);
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 1.35rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    p {
+      margin: 0 0 18px;
+      font-size: 0.94rem;
+      line-height: 1.45;
+      color: var(--muted);
+    }
+    .btn {
+      display: block;
+      width: 100%;
+      padding: 14px 18px;
+      border-radius: 16px;
+      border: none;
+      font-size: 1rem;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+      transition: transform 0.12s ease, opacity 0.15s ease;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary {
+      background: linear-gradient(90deg, var(--emerald), var(--emerald-deep));
+      color: #ffffff;
+      box-shadow: 0 6px 18px rgba(31, 163, 104, 0.32);
+      margin-bottom: 12px;
+    }
+    .btn-secondary {
+      background: var(--code-bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      font-size: 0.92rem;
+      margin-bottom: 14px;
+    }
+    .code-box {
+      padding: 11px 12px;
+      border-radius: 14px;
+      background: var(--code-bg);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.85rem;
+      font-weight: 700;
+      word-break: break-all;
+      margin-bottom: 12px;
+      user-select: all;
+    }
+    .download {
+      display: inline-block;
+      margin-top: 6px;
+      font-size: 0.86rem;
+      color: var(--emerald);
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .status {
+      font-size: 0.82rem;
+      color: var(--emerald);
+      min-height: 1.2em;
+      margin-bottom: 8px;
+      font-weight: 600;
+    }
+    .error { color: #db4437; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="icon">🛒</div>
+    <h1>CartSmart Live-Liste</h1>
+
+    <div id="valid-section">
+      <p>Tippe unten auf den Button, um der gemeinsamen Einkaufsliste direkt in CartSmart beizutreten.</p>
+      <a id="open-app-btn" class="btn btn-primary" href="#">In CartSmart öffnen</a>
+      <div class="code-box" id="invite-code"></div>
+      <button id="copy-btn" class="btn btn-secondary" type="button">Einladungscode kopieren</button>
+      <div id="copy-status" class="status"></div>
+      <a class="download" href="https://github.com/keesedip/CartSmart-Android/releases/latest">
+        CartSmart noch nicht installiert? APK herunterladen →
+      </a>
+    </div>
+
+    <div id="invalid-section" class="hidden">
+      <p class="error">Dieser Einladungslink ist leider unvollständig oder ungültig.</p>
+      <a class="btn btn-primary" href="https://github.com/keesedip/CartSmart-Android/releases/latest">
+        CartSmart Android ansehen
+      </a>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      var r = (params.get("r") || "").trim();
+      var s = (params.get("s") || "").trim();
+      var validRoom = /^[A-Za-z0-9_]{8,32}$/.test(r);
+      var validSecret = /^[A-Za-z0-9_]{16,64}$/.test(s);
+
+      if (!validRoom || !validSecret) {
+        document.getElementById("valid-section").classList.add("hidden");
+        document.getElementById("invalid-section").classList.remove("hidden");
+        return;
+      }
+
+      var code = "CS-" + r + "-" + s;
+      var customSchemeUrl = "cartsmart://join?r=" + encodeURIComponent(r) + "&s=" + encodeURIComponent(s);
+      var fallbackUrl = encodeURIComponent("https://github.com/keesedip/CartSmart-Android/releases/latest");
+      var androidIntentUrl =
+        "intent://join?r=" + encodeURIComponent(r) + "&s=" + encodeURIComponent(s) +
+        "#Intent;scheme=cartsmart;package=com.keesedip.cartsmart;S.browser_fallback_url=" + fallbackUrl + ";end";
+
+      var isAndroid = /Android/i.test(navigator.userAgent);
+      var openBtn = document.getElementById("open-app-btn");
+      openBtn.href = isAndroid ? androidIntentUrl : customSchemeUrl;
+
+      document.getElementById("invite-code").textContent = code;
+      document.getElementById("copy-btn").addEventListener("click", function () {
+        var status = document.getElementById("copy-status");
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(code).then(function () {
+            status.textContent = "✓ Code kopiert – in CartSmart unter Teilen → Beitreten einfügen";
+          }).catch(function () {
+            status.textContent = "Bitte den Code oben markieren und kopieren.";
+          });
+        } else {
+          status.textContent = "Bitte den Code oben markieren und kopieren.";
+        }
+      });
+
+      // Attempt automatic handoff into CartSmart app on Android
+      if (isAndroid) {
+        setTimeout(function () {
+          window.location.href = customSchemeUrl;
+        }, 120);
+      }
+    })();
+  </script>
+</body>
+</html>
