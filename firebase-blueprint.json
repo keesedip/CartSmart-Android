@@ -1,0 +1,127 @@
+{
+  "entities": {
+    "SharedRoom": {
+      "title": "Shared Shopping List Room",
+      "description": "Metadata and membership list for a real-time shared CartSmart shopping list.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the room creator (immutable).",
+          "maxLength": 128
+        },
+        "inviteSecret": {
+          "type": "string",
+          "description": "High-entropy secret join token (16..64 chars) distributed via Messenger invite link/code (immutable).",
+          "maxLength": 64
+        },
+        "joinProof": {
+          "type": "string",
+          "description": "UID-bound join proof (`<uid>:<inviteSecret>`) supplied by joining members; reset to empty string on leave.",
+          "maxLength": 200
+        },
+        "memberIds": {
+          "type": "array",
+          "description": "Deduplicated list of Firebase Auth UIDs belonging to this shared list (1..20 members).",
+          "items": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "maxItems": 20
+        },
+        "listName": {
+          "type": "string",
+          "description": "Display name of the shared shopping list.",
+          "maxLength": 40
+        },
+        "listIcon": {
+          "type": "string",
+          "description": "Emoji icon for the shared shopping list.",
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "integer",
+          "description": "Creation epoch timestamp in milliseconds (immutable)."
+        },
+        "updatedAt": {
+          "type": "integer",
+          "description": "Last modification epoch timestamp in milliseconds."
+        }
+      },
+      "required": [
+        "ownerId",
+        "inviteSecret",
+        "joinProof",
+        "memberIds",
+        "listName",
+        "listIcon",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SharedRoomItem": {
+      "title": "Shared Shopping List Item",
+      "description": "A single shopping item synced in real time within a shared room.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable item UUID matching the document ID (immutable).",
+          "maxLength": 128
+        },
+        "summary": {
+          "type": "string",
+          "description": "Item text including optional quantity prefix or suffix.",
+          "maxLength": 200
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional note such as brand or fat percentage.",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "description": "Item lifecycle status (NEEDS_ACTION or COMPLETED).",
+          "enum": ["NEEDS_ACTION", "COMPLETED"]
+        },
+        "inCart": {
+          "type": "boolean",
+          "description": "Whether the item is currently checked off in the shopping cart."
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Manual ordering index within the list."
+        },
+        "updatedAt": {
+          "type": "integer",
+          "description": "Last modification epoch timestamp in milliseconds."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "Firebase Auth UID of the member who last wrote this item.",
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "id",
+        "summary",
+        "note",
+        "status",
+        "inCart",
+        "sortOrder",
+        "updatedAt",
+        "updatedBy"
+      ]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomId}": {
+      "schema": "SharedRoom",
+      "description": "Shared shopping list rooms accessible only to joined members; new members join atomically by supplying joinProof == '<uid>:<inviteSecret>'."
+    },
+    "/rooms/{roomId}/items/{itemId}": {
+      "schema": "SharedRoomItem",
+      "description": "Shopping items belonging to a shared room, readable and writable only by current room members."
+    }
+  }
+}

@@ -7,6 +7,7 @@ import com.keesedip.cartsmart.data.local.SettingsRepository
 import com.keesedip.cartsmart.data.repository.AddItemOutcome
 import com.keesedip.cartsmart.data.repository.CartSmartRepository
 import com.keesedip.cartsmart.data.repository.CartSmartSnapshot
+import com.keesedip.cartsmart.data.sync.RoomSyncStatus
 import com.keesedip.cartsmart.domain.classifier.DefaultCategories
 import com.keesedip.cartsmart.domain.classifier.ItemClassifier
 import com.keesedip.cartsmart.domain.model.AppSettings
@@ -15,6 +16,7 @@ import com.keesedip.cartsmart.domain.model.FALLBACK_CATEGORY
 import com.keesedip.cartsmart.domain.model.ItemStatus
 import com.keesedip.cartsmart.domain.model.ShoppingItem
 import com.keesedip.cartsmart.domain.model.ThemeMode
+import com.keesedip.cartsmart.domain.sync.LiveSyncInviteCodec
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -33,6 +35,7 @@ private data class TransientUiState(
     val showAllHistory: Boolean = false,
     val editingItemId: String? = null,
     val highlightedItemId: String? = null,
+    val isLiveSyncBusy: Boolean = false,
     val snackbarEvent: SnackbarEvent? = null,
 )
 
@@ -50,9 +53,10 @@ class CartSmartViewModel(
     val uiState: StateFlow<CartSmartUiState> = combine(
         repository.snapshot,
         settingsRepository.settings,
+        repository.roomStatuses,
         transient,
-    ) { snap, settings, ui ->
-        buildUiState(snap, settings, ui)
+    ) { snap, settings, roomStatuses, ui ->
+        buildUiState(snap, settings, roomStatuses, ui)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -62,9 +66,15 @@ class CartSmartViewModel(
     private fun buildUiState(
         snap: CartSmartSnapshot,
         settings: AppSettings,
+        roomStatuses: Map<String, RoomSyncStatus>,
         ui: TransientUiState,
     ): CartSmartUiState {
         val activeList = snap.lists.firstOrNull { it.id == settings.activeListId } ?: snap.lists.first()
+        val activeSyncStatus = roomStatuses[activeList.id]
+        val currentUid = repository.currentSyncUid()
+        val isSyncOwner = activeList.isShared &&
+            !activeList.syncOwnerUid.isNullOrBlank() &&
+            activeList.syncOwnerUid == currentUid
 
         val listsUi = snap.lists.map { list ->
             val listOpen = snap.items.filter { it.listId == list.id && it.status == ItemStatus.NEEDS_ACTION }
@@ -193,6 +203,9 @@ class CartSmartViewModel(
             settings = settings,
             lists = listsUi,
             activeList = activeList,
+            activeListSyncStatus = activeSyncStatus,
+            isActiveListSyncOwner = isSyncOwner,
+            isLiveSyncBusy = ui.isLiveSyncBusy,
             groups = groups,
             orderedCategories = orderedInfos,
             hiddenCategories = hiddenInfos,
@@ -531,6 +544,75 @@ class CartSmartViewModel(
 
     fun setCompactMode(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setCompactMode(enabled) }
+    }
+
+    // Live-Sync (Firebase Firestore + Messenger Invite Link/Code)
+    fun shareActiveListLive(onShareTextReady: (String) -> Unit) {
+        val activeId = uiState.value.activeList.id
+        transient.update { it.copy(isLiveSyncBusy = true) }
+        viewModelScope.launch {
+            runCatching { repository.shareList(activeId) }
+                .onSuccess { result ->
+                    transient.update { it.copy(isLiveSyncBusy = false) }
+                    onShareTextReady(result.shareMessage)
+                    if (result.newlyCreated) {
+                        showSnackbar("Live-Sync aktiviert – Einladung bereit zum Teilen")
+                    }
+                }
+                .onFailure { err ->
+                    transient.update { it.copy(isLiveSyncBusy = false) }
+                    showSnackbar("Live-Sync fehlgeschlagen: ${err.message ?: "Bitte Internetverbindung prüfen"}")
+                }
+        }
+    }
+
+    fun joinSharedListFromInput(rawInput: String, onJoined: () -> Unit = {}) {
+        val invite = LiveSyncInviteCodec.parse(rawInput)
+        if (invite == null) {
+            showSnackbar("Ungültiger Einladungscode oder Link")
+            return
+        }
+        transient.update { it.copy(isLiveSyncBusy = true) }
+        viewModelScope.launch {
+            runCatching { repository.joinSharedList(invite) }
+                .onSuccess { joined ->
+                    settingsRepository.setActiveListId(joined.listId)
+                    transient.update { it.copy(isLiveSyncBusy = false, destination = AppDestination.LIST) }
+                    onJoined()
+                    if (joined.alreadyJoined) {
+                        showSnackbar("Liste „${joined.listName}“ ist bereits verbunden")
+                    } else {
+                        showSnackbar("Verbunden mit „${joined.listName}“ (Live-Sync aktiv)")
+                    }
+                }
+                .onFailure { err ->
+                    transient.update { it.copy(isLiveSyncBusy = false) }
+                    showSnackbar("Beitritt fehlgeschlagen: ${err.message ?: "Code ungültig oder offline"}")
+                }
+        }
+    }
+
+    fun stopOrLeaveActiveListSync(deleteRoomIfOwner: Boolean) {
+        val list = uiState.value.activeList
+        if (!list.isShared) return
+        transient.update { it.copy(isLiveSyncBusy = true) }
+        viewModelScope.launch {
+            runCatching { repository.stopOrLeaveSync(list.id, deleteRoomIfOwner) }
+                .onSuccess {
+                    transient.update { it.copy(isLiveSyncBusy = false) }
+                    showSnackbar(
+                        if (deleteRoomIfOwner) {
+                            "Live-Sync beendet (lokale Kopie behalten)"
+                        } else {
+                            "Geteilte Liste getrennt (lokale Kopie behalten)"
+                        }
+                    )
+                }
+                .onFailure { err ->
+                    transient.update { it.copy(isLiveSyncBusy = false) }
+                    showSnackbar("Trennen fehlgeschlagen: ${err.message}")
+                }
+        }
     }
 
     // Sharing & Offline Sync

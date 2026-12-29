@@ -1,5 +1,6 @@
 package com.keesedip.cartsmart.ui.state
 
+import com.keesedip.cartsmart.data.sync.RoomSyncStatus
 import com.keesedip.cartsmart.domain.model.AppSettings
 import com.keesedip.cartsmart.domain.model.CategoryInfo
 import com.keesedip.cartsmart.domain.model.DEFAULT_LIST_ICON
@@ -49,6 +50,9 @@ data class CartSmartUiState(
     val settings: AppSettings = AppSettings(),
     val lists: List<ShoppingListUi> = emptyList(),
     val activeList: ShoppingList = ShoppingList(DEFAULT_LIST_ID, DEFAULT_LIST_NAME, DEFAULT_LIST_ICON),
+    val activeListSyncStatus: RoomSyncStatus? = null,
+    val isActiveListSyncOwner: Boolean = false,
+    val isLiveSyncBusy: Boolean = false,
     val groups: List<CategoryGroupUi> = emptyList(),
     val orderedCategories: List<CategoryInfo> = emptyList(),
     val hiddenCategories: List<CategoryInfo> = emptyList(),

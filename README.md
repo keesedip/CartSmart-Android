@@ -15,7 +15,8 @@ Entwickelt als eigenständige native Android-App auf Basis von [HA-CartSmart](ht
 - **Mehrere Einkaufslisten** — beliebig viele Listen (z. B. *Supermarkt*, *Drogerie*, *Baumarkt*) mit eigenem Icon anlegen, umbenennen, wechseln, löschen und Artikel zwischen Listen verschieben
 - **Spracheingabe** — Mikrofon-Button in der Eingabekapsel zum schnellen Diktieren neuer Artikel (auch mehrere durch Komma getrennt)
 - **Einzelne Produktsymbolbilder** — über 150 lokale Produktsymbole (🍎 Äpfel, 🍅 Tomaten, 🥛 Milch, 🥩 Hackfleisch, 🥖 Brot, 🫧 Spülmaschinentabs u. v. m.) in abgerundeten Glas-Kacheln neben jedem Artikel
-- **Einfache Sortierung per Pfeiltasten** — Produkte innerhalb einer Kategorie **und** Kategorien im Ladenweg direkt über kompakte ▲/▼-Tasten mit Haptic Feedback sortieren (ohne fummeliges Drag & Drop)
+- **Gemeinsamer Echtzeit-Live-Sync per Messenger (Optional)** — teile jede Liste mit 1 Tipp per WhatsApp, Signal oder Telegram (Einladungslink & Code, ohne Account/Login via Firebase Anonymous Auth + Firestore Offline-Cache); Änderungen synchronisieren sich live und auch nach Funklöchern im Supermarkt automatisch
+- **Direktes Sortieren am ⋮⋮-Griff (ohne Gedrückthalten)** — Produkte innerhalb einer Kategorie **und** Kategorien im Ladenweg sofort beim Berühren des `⋮⋮`-Griffs verschieben (0 ms Verzögerung, ohne Scroll-Konflikte)
 - **Automatische lokale Kategorisierung** — 17 Standardkategorien mit Icons, Farben und umfangreicher deutscher Wortliste (100 % lokal, keine KI/Cloud)
 - **Live-Kategorievorschau & Autovervollständigung** — erkannte Kategorie direkt beim Tippen sehen, bei Bedarf vorab ändern oder Vorschläge aus „Schon mal gekauft“ übernehmen
 - **Mengen-Badges & Artikelnotizen** — voran- und nachgestellte Mengen (`2 l Milch`, `500g Hackfleisch`, `Sahne 2x`, `1/2 Brot`) werden als saubere Pill rechts neben dem Artikel dargestellt; optionale Notizen direkt pro Artikel

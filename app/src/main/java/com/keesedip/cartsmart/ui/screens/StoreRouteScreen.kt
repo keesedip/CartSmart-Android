@@ -1,5 +1,6 @@
 package com.keesedip.cartsmart.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -29,8 +29,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -45,7 +43,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,18 +55,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.keesedip.cartsmart.domain.classifier.DefaultCategories
 import com.keesedip.cartsmart.domain.model.CategoryInfo
 import com.keesedip.cartsmart.domain.model.FALLBACK_CATEGORY
 import com.keesedip.cartsmart.ui.state.CartSmartUiState
 import com.keesedip.cartsmart.ui.state.CartSmartViewModel
 import com.keesedip.cartsmart.ui.theme.BrandEmerald
+import com.keesedip.cartsmart.ui.theme.InstantDragGrip
 import com.keesedip.cartsmart.ui.theme.LiquidGlassBackground
 import com.keesedip.cartsmart.ui.theme.LiquidGlassCard
 import com.keesedip.cartsmart.ui.theme.LiquidGlassPill
@@ -86,6 +92,17 @@ fun StoreRouteScreen(
     var selectedColor by remember { mutableStateOf(DefaultCategories.COLOR_PALETTE.first()) }
     var validationError by remember { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<CategoryInfo?>(null) }
+
+    var localCategories by remember { mutableStateOf(state.orderedCategories) }
+    var draggingCatId by remember { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val rowHeights = remember { mutableStateMapOf<String, Float>() }
+
+    LaunchedEffect(state.orderedCategories, draggingCatId) {
+        if (draggingCatId == null) {
+            localCategories = state.orderedCategories
+        }
+    }
 
     fun resetForm() {
         editingCategory = null
@@ -300,112 +317,151 @@ fun StoreRouteScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "Mit den Pfeilen nach deinem Laufweg im Supermarkt sortieren",
+                            text = "Einfach direkt am ⋮⋮-Griff ziehen — ohne Gedrückthalten",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
 
-                itemsIndexed(
-                    items = state.orderedCategories,
-                    key = { _, cat -> cat.id },
-                ) { index, cat ->
-                    val catColor = parseHexColor(cat.colorHex)
-                    LiquidGlassCard(
-                        shape = RoundedCornerShape(18.dp),
-                        accentTint = catColor,
-                        shadowElevation = 2.dp,
+                item(key = "route_draggable_list") {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "${index + 1}.",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.width(24.dp),
-                            )
-                            ProductIconTile(
-                                icon = cat.icon,
-                                accentColor = catColor,
-                                size = 34.dp,
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = cat.name,
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    viewModel.moveCategory(cat.id, -1)
-                                },
-                                enabled = index > 0,
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(
-                                    Icons.Default.KeyboardArrowUp,
-                                    contentDescription = "Nach oben",
-                                    tint = if (index > 0) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
-                                    },
-                                    modifier = Modifier.size(20.dp),
+                        localCategories.forEachIndexed { index, cat ->
+                            key(cat.id) {
+                                val isDragging = draggingCatId == cat.id
+                                val catColor = parseHexColor(cat.colorHex)
+                                val dragScale by animateFloatAsState(
+                                    targetValue = if (isDragging) 1.02f else 1f,
+                                    label = "cat_drag_scale",
                                 )
-                            }
-                            IconButton(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    viewModel.moveCategory(cat.id, 1)
-                                },
-                                enabled = index < state.orderedCategories.lastIndex,
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(
-                                    Icons.Default.KeyboardArrowDown,
-                                    contentDescription = "Nach unten",
-                                    tint = if (index < state.orderedCategories.lastIndex) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
-                                    },
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                            IconButton(
-                                onClick = { startEdit(cat) },
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(
-                                    Icons.Default.Edit,
-                                    contentDescription = "Bearbeiten",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                            if (cat.id != FALLBACK_CATEGORY) {
-                                IconButton(
-                                    onClick = { pendingDelete = cat },
-                                    modifier = Modifier.size(32.dp),
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .zIndex(if (isDragging) 10f else 0f)
+                                        .onGloballyPositioned { coords ->
+                                            if (!isDragging && coords.size.height > 0) {
+                                                rowHeights[cat.id] = coords.size.height.toFloat()
+                                            }
+                                        }
+                                        .graphicsLayer {
+                                            translationY = if (isDragging) dragOffsetY else 0f
+                                            scaleX = dragScale
+                                            scaleY = dragScale
+                                        },
                                 ) {
-                                    Icon(
-                                        Icons.Default.Delete,
-                                        contentDescription = "Löschen",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                    LiquidGlassCard(
+                                        shape = RoundedCornerShape(18.dp),
+                                        accentTint = catColor,
+                                        elevated = isDragging,
+                                        shadowElevation = if (isDragging) 14.dp else 2.dp,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            InstantDragGrip(
+                                                itemKey = cat.id,
+                                                isDragging = isDragging,
+                                                onDragStart = {
+                                                    draggingCatId = cat.id
+                                                    dragOffsetY = 0f
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                },
+                                                onDragDelta = { delta ->
+                                                    if (draggingCatId != cat.id) return@InstantDragGrip
+                                                    dragOffsetY += delta
+                                                    val curIdx = localCategories.indexOfFirst { it.id == cat.id }
+                                                    if (curIdx < 0) return@InstantDragGrip
+
+                                                    if (dragOffsetY > 0f && curIdx < localCategories.lastIndex) {
+                                                        val nextId = localCategories[curIdx + 1].id
+                                                        val step = (rowHeights[nextId] ?: 140f) + 20f
+                                                        if (dragOffsetY > step * 0.5f) {
+                                                            val mutable = localCategories.toMutableList()
+                                                            val moved = mutable.removeAt(curIdx)
+                                                            mutable.add(curIdx + 1, moved)
+                                                            localCategories = mutable
+                                                            dragOffsetY -= step
+                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        }
+                                                    } else if (dragOffsetY < 0f && curIdx > 0) {
+                                                        val prevId = localCategories[curIdx - 1].id
+                                                        val step = (rowHeights[prevId] ?: 140f) + 20f
+                                                        if (-dragOffsetY > step * 0.5f) {
+                                                            val mutable = localCategories.toMutableList()
+                                                            val moved = mutable.removeAt(curIdx)
+                                                            mutable.add(curIdx - 1, moved)
+                                                            localCategories = mutable
+                                                            dragOffsetY += step
+                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        }
+                                                    }
+                                                },
+                                                onDragEnd = {
+                                                    if (draggingCatId == cat.id) {
+                                                        val finalOrder = localCategories.map { it.id }
+                                                        draggingCatId = null
+                                                        dragOffsetY = 0f
+                                                        viewModel.saveCategoryOrder(finalOrder)
+                                                    }
+                                                },
+                                            )
+
+                                            Text(
+                                                text = "${index + 1}.",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.width(24.dp),
+                                            )
+                                            ProductIconTile(
+                                                icon = cat.icon,
+                                                accentColor = catColor,
+                                                size = 34.dp,
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                            Text(
+                                                text = cat.name,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            IconButton(
+                                                onClick = { startEdit(cat) },
+                                                modifier = Modifier.size(32.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Edit,
+                                                    contentDescription = "Bearbeiten",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                            if (cat.id != FALLBACK_CATEGORY) {
+                                                IconButton(
+                                                    onClick = { pendingDelete = cat },
+                                                    modifier = Modifier.size(32.dp),
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.Delete,
+                                                        contentDescription = "Löschen",
+                                                        tint = MaterialTheme.colorScheme.error,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

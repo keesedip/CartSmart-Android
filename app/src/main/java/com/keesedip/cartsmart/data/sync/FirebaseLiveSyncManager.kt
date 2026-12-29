@@ -1,0 +1,579 @@
+package com.keesedip.cartsmart.data.sync
+
+import android.content.Context
+import android.util.Log
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentChange
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.PersistentCacheSettings
+import com.keesedip.cartsmart.data.local.CartSmartDao
+import com.keesedip.cartsmart.data.local.ShoppingItemEntity
+import com.keesedip.cartsmart.data.local.ShoppingListEntity
+import com.keesedip.cartsmart.domain.model.DEFAULT_LIST_ICON
+import com.keesedip.cartsmart.domain.model.ItemStatus
+import com.keesedip.cartsmart.domain.model.ShoppingItem
+import com.keesedip.cartsmart.domain.model.ShoppingList
+import com.keesedip.cartsmart.domain.sync.LiveSyncInvite
+import com.keesedip.cartsmart.domain.sync.LiveSyncInviteCodec
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.tasks.await
+
+data class RoomSyncStatus(
+    val roomId: String,
+    val memberCount: Int = 1,
+    val isFromCache: Boolean = false,
+    val hasPendingWrites: Boolean = false,
+    val errorMessage: String? = null,
+)
+
+data class ShareRoomResult(
+    val invite: LiveSyncInvite,
+    val shareMessage: String,
+    val newlyCreated: Boolean,
+)
+
+data class JoinRoomResult(
+    val listId: String,
+    val listName: String,
+    val alreadyJoined: Boolean,
+)
+
+/**
+ * Offline-first real-time live sync engine backed by Firebase Auth (Anonymous) and
+ * Cloud Firestore Enterprise (`cartsmart-db`) with persistent local disk cache.
+ *
+ * Lists remain 100% local by default; only lists explicitly shared or joined touch Firestore.
+ */
+class FirebaseLiveSyncManager(
+    context: Context,
+    private val dao: CartSmartDao,
+) {
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val authMutex = Mutex()
+    private val listenerLock = Any()
+
+    private val activeListeners = mutableMapOf<String, Pair<ListenerRegistration, ListenerRegistration>>()
+    private val _roomStatuses = MutableStateFlow<Map<String, RoomSyncStatus>>(emptyMap())
+    val roomStatuses: StateFlow<Map<String, RoomSyncStatus>> = _roomStatuses.asStateFlow()
+
+    @Volatile
+    private var cachedUid: String? = null
+
+    private val firebaseApp: FirebaseApp by lazy {
+        FirebaseApp.getApps(appContext).firstOrNull { it.name == FIREBASE_APP_NAME }
+            ?: FirebaseApp.initializeApp(
+                appContext,
+                FirebaseOptions.Builder()
+                    .setProjectId(PROJECT_ID)
+                    .setApplicationId(ANDROID_APP_ID)
+                    .setApiKey(ANDROID_API_KEY)
+                    .build(),
+                FIREBASE_APP_NAME,
+            )
+    }
+
+    private val auth: FirebaseAuth by lazy { FirebaseAuth.getInstance(firebaseApp) }
+
+    private val firestore: FirebaseFirestore by lazy {
+        FirebaseFirestore.getInstance(firebaseApp, FIRESTORE_DATABASE_ID).apply {
+            firestoreSettings = FirebaseFirestoreSettings.Builder()
+                .setLocalCacheSettings(PersistentCacheSettings.newBuilder().build())
+                .build()
+        }
+    }
+
+    fun startObservingSharedLists() {
+        scope.launch {
+            dao.observeLists().collect { listEntities ->
+                val sharedLists = listEntities.map { it.toDomain() }.filter { it.isShared }
+                reconcileListeners(sharedLists)
+            }
+        }
+    }
+
+    private suspend fun ensureSignedInUid(): String {
+        cachedUid?.let { return it }
+        return authMutex.withLock {
+            cachedUid?.let { return@withLock it }
+            val existing = auth.currentUser?.uid
+            if (!existing.isNullOrBlank()) {
+                cachedUid = existing
+                return@withLock existing
+            }
+            val result = auth.signInAnonymously().await()
+            val uid = result.user?.uid
+                ?: throw IllegalStateException("Anonyme Anmeldung fehlgeschlagen")
+            cachedUid = uid
+            uid
+        }
+    }
+
+    fun currentUidOrNull(): String? = cachedUid ?: auth.currentUser?.uid
+
+    private fun reconcileListeners(sharedLists: List<ShoppingList>) {
+        val desiredByListId = sharedLists.associateBy { it.id }
+
+        val toRemove = synchronized(listenerLock) {
+            val staleKeys = activeListeners.keys.filter { it !in desiredByListId }
+            staleKeys.mapNotNull { key -> activeListeners.remove(key) }
+        }
+        toRemove.forEach { (roomReg, itemsReg) ->
+            roomReg.remove()
+            itemsReg.remove()
+        }
+        if (toRemove.isNotEmpty()) {
+            _roomStatuses.update { map -> map.filterKeys { it in desiredByListId } }
+        }
+
+        sharedLists.forEach { list ->
+            val roomId = list.syncRoomId ?: return@forEach
+            val alreadyAttached = synchronized(listenerLock) { activeListeners.containsKey(list.id) }
+            if (!alreadyAttached) {
+                scope.launch {
+                    attachListenersForList(list.id, roomId)
+                }
+            }
+        }
+    }
+
+    private suspend fun attachListenersForList(listId: String, roomId: String) {
+        val uid = runCatching { ensureSignedInUid() }.getOrElse { err ->
+            Log.w(TAG, "Auth failed while attaching listener for $roomId", err)
+            _roomStatuses.update {
+                it + (listId to RoomSyncStatus(roomId = roomId, errorMessage = err.message))
+            }
+            return
+        }
+
+        synchronized(listenerLock) {
+            if (activeListeners.containsKey(listId)) return
+        }
+
+        val roomRef = firestore.collection(COLLECTION_ROOMS).document(roomId)
+
+        val roomReg = roomRef.addSnapshotListener { snapshot, error ->
+            if (error != null) {
+                Log.w(TAG, "Room listener error for $roomId: ${error.code}", error)
+                _roomStatuses.update {
+                    it + (listId to RoomSyncStatus(roomId = roomId, errorMessage = error.message))
+                }
+                return@addSnapshotListener
+            }
+            if (snapshot == null || !snapshot.exists()) return@addSnapshotListener
+
+            val members = (snapshot.get("memberIds") as? List<*>)?.filterIsInstance<String>().orEmpty()
+            val remoteName = snapshot.getString("listName")?.trim().orEmpty()
+            val remoteIcon = snapshot.getString("listIcon")?.trim().orEmpty()
+
+            _roomStatuses.update {
+                it + (
+                    listId to RoomSyncStatus(
+                        roomId = roomId,
+                        memberCount = members.size.coerceAtLeast(1),
+                        isFromCache = snapshot.metadata.isFromCache,
+                        hasPendingWrites = snapshot.metadata.hasPendingWrites(),
+                        errorMessage = null,
+                    )
+                    )
+            }
+
+            if (remoteName.isNotEmpty() || remoteIcon.isNotEmpty()) {
+                scope.launch {
+                    val local = dao.getAllLists().firstOrNull { it.id == listId } ?: return@launch
+                    val nextName = remoteName.ifEmpty { local.name }.take(40)
+                    val nextIcon = remoteIcon.ifEmpty { local.icon }.take(8)
+                    if (local.name != nextName || local.icon != nextIcon) {
+                        dao.upsertList(local.copy(name = nextName, icon = nextIcon))
+                    }
+                }
+            }
+        }
+
+        val itemsReg = roomRef.collection(SUBCOLLECTION_ITEMS).addSnapshotListener { snapshot, error ->
+            if (error != null) {
+                Log.w(TAG, "Items listener error for $roomId: ${error.code}", error)
+                return@addSnapshotListener
+            }
+            if (snapshot == null) return@addSnapshotListener
+
+            val fromServer = !snapshot.metadata.hasPendingWrites()
+            val changes = snapshot.documentChanges
+            if (changes.isEmpty()) return@addSnapshotListener
+
+            scope.launch {
+                val localById = dao.getItemsForList(listId).associateBy { it.id }
+                val toUpsert = mutableListOf<ShoppingItemEntity>()
+                val toDelete = mutableListOf<String>()
+
+                for (change in changes) {
+                    val doc = change.document
+                    when (change.type) {
+                        DocumentChange.Type.ADDED, DocumentChange.Type.MODIFIED -> {
+                            val summary = doc.getString("summary")?.trim().orEmpty()
+                            if (summary.isEmpty()) continue
+                            val remoteId = doc.getString("id")?.takeIf { it.isNotBlank() } ?: doc.id
+                            val remoteUpdatedAt = doc.getLong("updatedAt") ?: 1L
+                            val remoteUpdatedBy = doc.getString("updatedBy").orEmpty()
+                            val remoteEntity = ShoppingItemEntity(
+                                id = remoteId,
+                                listId = listId,
+                                summary = summary,
+                                note = doc.getString("note").orEmpty(),
+                                status = doc.getString("status")
+                                    ?.takeIf { it == ItemStatus.NEEDS_ACTION.name || it == ItemStatus.COMPLETED.name }
+                                    ?: ItemStatus.NEEDS_ACTION.name,
+                                inCart = doc.getBoolean("inCart") ?: false,
+                                sortOrder = (doc.getLong("sortOrder") ?: 0L).toInt(),
+                                updatedAt = remoteUpdatedAt,
+                            )
+
+                            val local = localById[remoteId]
+                            val shouldApply = when {
+                                local == null -> true
+                                remoteUpdatedAt > local.updatedAt -> true
+                                remoteUpdatedAt == local.updatedAt && remoteUpdatedBy != uid && local != remoteEntity -> true
+                                else -> false
+                            }
+                            if (shouldApply) {
+                                toUpsert += remoteEntity
+                            }
+                        }
+
+                        DocumentChange.Type.REMOVED -> {
+                            if (fromServer && localById.containsKey(doc.id)) {
+                                toDelete += doc.id
+                            }
+                        }
+                    }
+                }
+
+                if (toUpsert.isNotEmpty()) {
+                    dao.upsertItems(toUpsert)
+                }
+                toDelete.forEach { dao.deleteItem(it) }
+            }
+        }
+
+        synchronized(listenerLock) {
+            if (activeListeners.containsKey(listId)) {
+                roomReg.remove()
+                itemsReg.remove()
+            } else {
+                activeListeners[listId] = roomReg to itemsReg
+            }
+        }
+    }
+
+    suspend fun shareList(list: ShoppingList): ShareRoomResult {
+        val uid = ensureSignedInUid()
+        if (list.isShared) {
+            val existingInvite = LiveSyncInvite(list.syncRoomId!!, list.syncSecret!!)
+            return ShareRoomResult(
+                invite = existingInvite,
+                shareMessage = LiveSyncInviteCodec.buildMessengerShareText(list.name, list.icon, existingInvite),
+                newlyCreated = false,
+            )
+        }
+
+        val invite = LiveSyncInviteCodec.generate()
+        val now = System.currentTimeMillis().coerceAtLeast(1L)
+        val cleanName = list.name.trim().take(40).ifEmpty { "Einkaufsliste" }
+        val cleanIcon = list.icon.trim().take(16).ifEmpty { DEFAULT_LIST_ICON }
+
+        val roomRef = firestore.collection(COLLECTION_ROOMS).document(invite.roomId)
+        val roomPayload = mapOf(
+            "ownerId" to uid,
+            "inviteSecret" to invite.inviteSecret,
+            "joinProof" to "",
+            "memberIds" to listOf(uid),
+            "listName" to cleanName,
+            "listIcon" to cleanIcon,
+            "createdAt" to now,
+            "updatedAt" to now,
+        )
+        roomRef.set(roomPayload).await()
+
+        val existingItems = dao.getItemsForList(list.id).map { it.toDomain() }
+        if (existingItems.isNotEmpty()) {
+            existingItems.chunked(400).forEach { chunk ->
+                val batch = firestore.batch()
+                chunk.forEach { item ->
+                    val docRef = roomRef.collection(SUBCOLLECTION_ITEMS).document(item.id)
+                    batch.set(docRef, itemToFirestoreMap(item, uid))
+                }
+                batch.commit().await()
+            }
+        }
+
+        val updatedList = ShoppingListEntity.fromDomain(
+            list.copy(
+                syncRoomId = invite.roomId,
+                syncSecret = invite.inviteSecret,
+                syncOwnerUid = uid,
+            )
+        )
+        dao.upsertList(updatedList)
+
+        return ShareRoomResult(
+            invite = invite,
+            shareMessage = LiveSyncInviteCodec.buildMessengerShareText(cleanName, cleanIcon, invite),
+            newlyCreated = true,
+        )
+    }
+
+    suspend fun joinRoom(invite: LiveSyncInvite): JoinRoomResult {
+        val uid = ensureSignedInUid()
+
+        val existingLocal = dao.getAllLists().firstOrNull { it.syncRoomId == invite.roomId }
+        if (existingLocal != null) {
+            return JoinRoomResult(
+                listId = existingLocal.id,
+                listName = existingLocal.name,
+                alreadyJoined = true,
+            )
+        }
+
+        val roomRef = firestore.collection(COLLECTION_ROOMS).document(invite.roomId)
+        val now = System.currentTimeMillis().coerceAtLeast(1L)
+
+        // Check if caller is already a member before issuing a join update
+        val roomSnap = try {
+            roomRef.get().await()
+        } catch (err: FirebaseFirestoreException) {
+            if (err.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                roomRef.update(
+                    mapOf(
+                        "memberIds" to FieldValue.arrayUnion(uid),
+                        "joinProof" to "$uid:${invite.inviteSecret}",
+                        "updatedAt" to now,
+                    )
+                ).await()
+                roomRef.get().await()
+            } else {
+                throw err
+            }
+        }
+
+        if (!roomSnap.exists()) {
+            throw IllegalStateException("Diese geteilte Liste existiert nicht mehr.")
+        }
+
+        val listName = roomSnap.getString("listName")?.trim()?.take(40).orEmpty().ifEmpty { "Geteilte Liste" }
+        val listIcon = roomSnap.getString("listIcon")?.trim()?.take(8).orEmpty().ifEmpty { DEFAULT_LIST_ICON }
+        val ownerUid = roomSnap.getString("ownerId")
+
+        val newListId = "s_${invite.roomId.lowercase()}"
+        val nextSort = dao.getMaxListSortOrder() + 1
+        dao.upsertList(
+            ShoppingListEntity(
+                id = newListId,
+                name = listName,
+                icon = listIcon,
+                sortOrder = nextSort,
+                createdAt = now,
+                syncRoomId = invite.roomId,
+                syncSecret = invite.inviteSecret,
+                syncOwnerUid = ownerUid,
+            )
+        )
+
+        val remoteItems = roomRef.collection(SUBCOLLECTION_ITEMS).get().await()
+        val entities = remoteItems.documents.mapNotNull { doc ->
+            val summary = doc.getString("summary")?.trim().orEmpty()
+            if (summary.isEmpty()) return@mapNotNull null
+            ShoppingItemEntity(
+                id = doc.getString("id")?.takeIf { it.isNotBlank() } ?: doc.id,
+                listId = newListId,
+                summary = summary,
+                note = doc.getString("note").orEmpty(),
+                status = doc.getString("status")
+                    ?.takeIf { it == ItemStatus.NEEDS_ACTION.name || it == ItemStatus.COMPLETED.name }
+                    ?: ItemStatus.NEEDS_ACTION.name,
+                inCart = doc.getBoolean("inCart") ?: false,
+                sortOrder = (doc.getLong("sortOrder") ?: 0L).toInt(),
+                updatedAt = doc.getLong("updatedAt") ?: now,
+            )
+        }
+        if (entities.isNotEmpty()) {
+            dao.upsertItems(entities)
+        }
+
+        return JoinRoomResult(
+            listId = newListId,
+            listName = listName,
+            alreadyJoined = false,
+        )
+    }
+
+    suspend fun stopOrLeaveSync(list: ShoppingList, deleteRoomIfOwner: Boolean) {
+        val roomId = list.syncRoomId ?: return
+        val uid = runCatching { ensureSignedInUid() }.getOrNull()
+
+        // Always keep all items locally and unlink the local list immediately
+        val currentEntity = dao.getAllLists().firstOrNull { it.id == list.id }
+        if (currentEntity != null) {
+            dao.upsertList(
+                currentEntity.copy(
+                    syncRoomId = null,
+                    syncSecret = null,
+                    syncOwnerUid = null,
+                )
+            )
+        }
+
+        if (uid == null) return
+        val roomRef = firestore.collection(COLLECTION_ROOMS).document(roomId)
+        val isOwner = list.syncOwnerUid == uid
+
+        runCatching {
+            if (isOwner && deleteRoomIfOwner) {
+                // Batch-delete all items FIRST to avoid leaving orphaned subcollection docs
+                val itemDocs = roomRef.collection(SUBCOLLECTION_ITEMS).get().await().documents
+                itemDocs.chunked(400).forEach { chunk ->
+                    val batch = firestore.batch()
+                    chunk.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                }
+                roomRef.delete().await()
+            } else if (!isOwner) {
+                roomRef.update(
+                    mapOf(
+                        "memberIds" to FieldValue.arrayRemove(uid),
+                        "joinProof" to "",
+                        "updatedAt" to System.currentTimeMillis().coerceAtLeast(1L),
+                    )
+                ).await()
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to update remote room on leave/stop for $roomId", err)
+        }
+    }
+
+    fun pushListMetadataAsync(list: ShoppingList) {
+        val roomId = list.syncRoomId ?: return
+        scope.launch {
+            runCatching {
+                ensureSignedInUid()
+                firestore.collection(COLLECTION_ROOMS)
+                    .document(roomId)
+                    .update(
+                        mapOf(
+                            "listName" to list.name.trim().take(40).ifEmpty { "Einkaufsliste" },
+                            "listIcon" to list.icon.trim().take(16).ifEmpty { DEFAULT_LIST_ICON },
+                            "updatedAt" to System.currentTimeMillis().coerceAtLeast(1L),
+                        )
+                    )
+            }.onFailure { err ->
+                Log.w(TAG, "pushListMetadataAsync failed for $roomId", err)
+            }
+        }
+    }
+
+    fun pushItemUpsertAsync(roomId: String, item: ShoppingItem) {
+        scope.launch {
+            runCatching {
+                val uid = ensureSignedInUid()
+                firestore.collection(COLLECTION_ROOMS)
+                    .document(roomId)
+                    .collection(SUBCOLLECTION_ITEMS)
+                    .document(item.id)
+                    .set(itemToFirestoreMap(item, uid))
+            }.onFailure { err ->
+                Log.w(TAG, "pushItemUpsertAsync failed for $roomId/${item.id}", err)
+            }
+        }
+    }
+
+    fun pushItemsUpsertAsync(roomId: String, items: List<ShoppingItem>) {
+        if (items.isEmpty()) return
+        scope.launch {
+            runCatching {
+                val uid = ensureSignedInUid()
+                val itemsCol = firestore.collection(COLLECTION_ROOMS)
+                    .document(roomId)
+                    .collection(SUBCOLLECTION_ITEMS)
+                items.chunked(400).forEach { chunk ->
+                    val batch = firestore.batch()
+                    chunk.forEach { item ->
+                        batch.set(itemsCol.document(item.id), itemToFirestoreMap(item, uid))
+                    }
+                    batch.commit()
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "pushItemsUpsertAsync failed for $roomId", err)
+            }
+        }
+    }
+
+    fun pushItemDeleteAsync(roomId: String, itemId: String) {
+        scope.launch {
+            runCatching {
+                ensureSignedInUid()
+                firestore.collection(COLLECTION_ROOMS)
+                    .document(roomId)
+                    .collection(SUBCOLLECTION_ITEMS)
+                    .document(itemId)
+                    .delete()
+            }.onFailure { err ->
+                Log.w(TAG, "pushItemDeleteAsync failed for $roomId/$itemId", err)
+            }
+        }
+    }
+
+    fun pushItemsDeleteAsync(roomId: String, itemIds: List<String>) {
+        if (itemIds.isEmpty()) return
+        scope.launch {
+            runCatching {
+                ensureSignedInUid()
+                val itemsCol = firestore.collection(COLLECTION_ROOMS)
+                    .document(roomId)
+                    .collection(SUBCOLLECTION_ITEMS)
+                itemIds.chunked(400).forEach { chunk ->
+                    val batch = firestore.batch()
+                    chunk.forEach { id -> batch.delete(itemsCol.document(id)) }
+                    batch.commit()
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "pushItemsDeleteAsync failed for $roomId", err)
+            }
+        }
+    }
+
+    private fun itemToFirestoreMap(item: ShoppingItem, uid: String): Map<String, Any> = mapOf(
+        "id" to item.id.take(128),
+        "summary" to item.summary.trim().take(200).ifEmpty { "Artikel" },
+        "note" to item.note.trim().take(500),
+        "status" to item.status.name,
+        "inCart" to item.inCart,
+        "sortOrder" to item.sortOrder.coerceIn(-100_000, 1_000_000),
+        "updatedAt" to item.updatedAt.coerceAtLeast(1L),
+        "updatedBy" to uid,
+    )
+
+    companion object {
+        private const val TAG = "CartSmartLiveSync"
+        private const val FIREBASE_APP_NAME = "cartsmart-live-sync"
+        private const val PROJECT_ID = "mineral-eye-rf6vf"
+        private const val ANDROID_APP_ID = "1:192065467287:android:f55dfcc5b7b9228da50ad2"
+        private const val ANDROID_API_KEY = "AIzaSyDxK29CREvRIAkH9sO01H5zNuiKgllafVA"
+        private const val FIRESTORE_DATABASE_ID = "cartsmart-db"
+        private const val COLLECTION_ROOMS = "rooms"
+        private const val SUBCOLLECTION_ITEMS = "items"
+    }
+}

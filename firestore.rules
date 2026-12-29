@@ -1,0 +1,167 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection rooms/{roomId} (ID: 8-32 char high-entropy alphanumeric room code) ->
+//   ownerId: string (1..128, immutable, == request.auth.uid on create)
+//   inviteSecret: string (16..64, immutable, high-entropy token)
+//   joinProof: string (0..200, == '' on create and leave, == request.auth.uid + ':' + resource.data.inviteSecret on join)
+//   memberIds: list<string> (1..20 unique UIDs, == [request.auth.uid] on create)
+//   listName: string (1..40)
+//   listIcon: string (1..16)
+//   createdAt: int (> 0, immutable)
+//   updatedAt: int (> 0)
+// - Subcollection rooms/{roomId}/items/{itemId} (ID: item UUID) ->
+//   id: string (1..128, == itemId, immutable)
+//   summary: string (1..200)
+//   note: string (0..500)
+//   status: string ('NEEDS_ACTION' or 'COMPLETED')
+//   inCart: bool
+//   sortOrder: int (-100000..1000000)
+//   updatedAt: int (> 0)
+//   updatedBy: string (1..128, == request.auth.uid on create/update)
+//
+// Access Matrix:
+// - rooms/{roomId}:
+//   get, list: authenticated room members only (request.auth.uid in resource.data.memberIds)
+//   create: any authenticated user creating a room they own with memberIds == [uid] and joinProof == ''
+//   update:
+//     (a) existing member updating listName, listIcon, updatedAt
+//     (b) existing non-owner member leaving (removing only own UID from memberIds and resetting joinProof to '')
+//     (c) authenticated non-member joining by setting joinProof == request.auth.uid + ':' + resource.data.inviteSecret
+//         (must be in affectedKeys) and appending only own UID (max 20 members)
+//   delete: room owner only (resource.data.ownerId == request.auth.uid)
+// - rooms/{roomId}/items/{itemId}:
+//   get, list, create, update, delete: current room members only (checked via parent room document)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null && request.auth.uid is string && request.auth.uid.size() > 0;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidRoomId(roomId) {
+      return roomId is string && roomId.size() >= 8 && roomId.size() <= 32 && roomId.matches("^[A-Za-z0-9_-]+$");
+    }
+
+    function isValidRoom(data) {
+      return hasRequiredFields(data, [
+          'ownerId', 'inviteSecret', 'joinProof', 'memberIds',
+          'listName', 'listIcon', 'createdAt', 'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'ownerId', 'inviteSecret', 'joinProof', 'memberIds',
+          'listName', 'listIcon', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.inviteSecret is string && data.inviteSecret.size() >= 16 && data.inviteSecret.size() <= 64
+        && data.joinProof is string && data.joinProof.size() <= 200
+        && data.memberIds is list
+        && data.memberIds.size() >= 1
+        && data.memberIds.size() <= 20
+        && data.memberIds.toSet().size() == data.memberIds.size()
+        && data.ownerId in data.memberIds
+        && data.listName is string && data.listName.size() >= 1 && data.listName.size() <= 40
+        && data.listIcon is string && data.listIcon.size() >= 1 && data.listIcon.size() <= 16
+        && data.createdAt is int && data.createdAt > 0
+        && data.updatedAt is int && data.updatedAt > 0;
+    }
+
+    function isMemberMetadataUpdate() {
+      return request.auth.uid in resource.data.memberIds
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['listName', 'listIcon', 'updatedAt']);
+    }
+
+    function isMemberLeaveUpdate() {
+      return request.auth.uid in resource.data.memberIds
+        && request.auth.uid != resource.data.ownerId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'joinProof', 'updatedAt'])
+        && request.resource.data.joinProof == ''
+        && request.resource.data.memberIds.size() == resource.data.memberIds.size() - 1
+        && request.resource.data.memberIds.size() >= 1
+        && request.resource.data.memberIds.toSet() == resource.data.memberIds.toSet().difference([request.auth.uid].toSet());
+    }
+
+    function isValidJoinUpdate() {
+      return !(request.auth.uid in resource.data.memberIds)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'joinProof', 'updatedAt'])
+        && 'joinProof' in request.resource.data.diff(resource.data).affectedKeys()
+        && request.resource.data.joinProof == request.auth.uid + ':' + resource.data.inviteSecret
+        && request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1
+        && request.resource.data.memberIds.size() <= 20
+        && request.resource.data.memberIds.toSet() == resource.data.memberIds.toSet().union([request.auth.uid].toSet());
+    }
+
+    function isRoomMember(roomId) {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/rooms/$(roomId))
+        && request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberIds;
+    }
+
+    function isValidRoomItem(data, itemId) {
+      return hasRequiredFields(data, [
+          'id', 'summary', 'note', 'status', 'inCart', 'sortOrder', 'updatedAt', 'updatedBy'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'id', 'summary', 'note', 'status', 'inCart', 'sortOrder', 'updatedAt', 'updatedBy'
+        ])
+        && data.id is string && data.id == itemId && data.id.size() >= 1 && data.id.size() <= 128
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 200
+        && data.note is string && data.note.size() <= 500
+        && data.status is string && data.status in ['NEEDS_ACTION', 'COMPLETED']
+        && data.inCart is bool
+        && data.sortOrder is int && data.sortOrder >= -100000 && data.sortOrder <= 1000000
+        && data.updatedAt is int && data.updatedAt > 0
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    match /rooms/{roomId} {
+      allow get, list: if isAuthenticated() && request.auth.uid in resource.data.memberIds;
+
+      allow create: if isAuthenticated()
+        && isValidRoomId(roomId)
+        && isValidRoom(request.resource.data)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.memberIds == [request.auth.uid]
+        && request.resource.data.joinProof == '';
+
+      allow update: if isAuthenticated()
+        && isValidRoom(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'inviteSecret', 'createdAt'])
+        && (isMemberMetadataUpdate() || isMemberLeaveUpdate() || isValidJoinUpdate());
+
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+
+      match /items/{itemId} {
+        allow get, list: if isRoomMember(roomId);
+
+        allow create: if isRoomMember(roomId)
+          && isValidRoomItem(request.resource.data, itemId)
+          && request.resource.data.updatedBy == request.auth.uid;
+
+        allow update: if isRoomMember(roomId)
+          && isValidRoomItem(request.resource.data, itemId)
+          && areImmutableFieldsUnchanged(['id'])
+          && request.resource.data.updatedBy == request.auth.uid;
+
+        allow delete: if isRoomMember(roomId);
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -348,8 +348,9 @@ fun SettingsScreen(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "100 % lokal, werbefrei und offline-first. Liquid Bento Glass Design, " +
-                                "Mehrlisten-Verwaltung, Spracheingabe, Produktsymbole, Pfeil-Sortierung und JSON-Offline-Sync.",
+                            text = "Offline-first, werbefrei und ohne Konto-Zwang. Liquid Bento Glass Design, " +
+                                "Mehrlisten-Verwaltung, optionaler Echtzeit-Live-Sync per Messenger, Spracheingabe, " +
+                                "Produktsymbole, direktes Griff-Sortieren und JSON-Backup.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

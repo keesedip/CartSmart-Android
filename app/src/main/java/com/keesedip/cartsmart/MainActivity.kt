@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleIncomingInviteIntent(intent)
 
         setContent {
             CartSmartRoot(
@@ -63,6 +64,21 @@ class MainActivity : ComponentActivity() {
                 onShareJson = ::shareBackupJson,
                 onShareText = ::sharePlainText,
             )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingInviteIntent(intent)
+    }
+
+    private fun handleIncomingInviteIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme.equals("cartsmart", ignoreCase = true) &&
+            data.host.equals("join", ignoreCase = true)
+        ) {
+            viewModel.joinSharedListFromInput(data.toString())
         }
     }
 
@@ -226,6 +242,7 @@ private fun CartSmartRoot(
                 AppDestination.LIST -> ShoppingListScreen(
                     state = state,
                     viewModel = viewModel,
+                    onShareText = onShareText,
                     onStartVoiceInput = {
                         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                             putExtra(
