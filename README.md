@@ -26,24 +26,42 @@ Entwickelt als eigenständige native Android-App auf Basis von [HA-CartSmart](ht
 
 ## Installation (APK)
 
-1. Lade die aktuelle `app-debug.apk` aus den [GitHub Releases](https://github.com/keesedip/CartSmart-Android/releases) oder den [GitHub Actions Artifacts](https://github.com/keesedip/CartSmart-Android/actions) herunter.
+1. Lade die aktuelle `CartSmart.apk` (signiertes Release-Build) aus den [GitHub Releases](https://github.com/keesedip/CartSmart-Android/releases) oder den [GitHub Actions Artifacts](https://github.com/keesedip/CartSmart-Android/actions) herunter.
 2. Öffne die APK auf deinem Android-Gerät (Android 8.0 / API 26 oder neuer) und installiere sie.
 
 ---
 
-## Selbst bauen & testen
+## Selbst bauen, testen & signierte Releases
 
 Voraussetzungen: **JDK 17 oder 21** und Android SDK (`compileSdk 35`).
 
 ```bash
-# Unit-Tests ausführen (Kategorieerkennung, Mengen-Parser, Offline-Merge)
+# Unit-Tests ausführen (Kategorieerkennung, Produktsymbole, Mengen-Parser, Offline-Merge)
 ./gradlew testDebugUnitTest
 
 # Debug-APK bauen
 ./gradlew assembleDebug
 ```
 
-Die fertige APK liegt danach unter `app/build/outputs/apk/debug/app-debug.apk`.
+### Signierte Release-APKs in GitHub Actions einrichten
+Damit zukünftige Updates direkt über eine bestehende Installation drüberinstalliert werden können (ohne Deinstallation & Datenverlust), einmalig einen eigenen Keystore erzeugen und als **GitHub Repository Secrets** (*Settings → Secrets and variables → Actions*) hinterlegen:
+
+```bash
+# 1. Keystore lokal erzeugen (sicher aufbewahren, niemals committen!)
+keytool -genkey -v -keystore cartsmart-release.keystore \
+  -alias cartsmart -keyalg RSA -keysize 2048 -validity 10000
+
+# 2. Base64-String für das GitHub Secret erzeugen
+base64 -w 0 cartsmart-release.keystore
+```
+
+Folgende 4 Repository Secrets anlegen:
+- `KEYSTORE_BASE64` — der Base64-String aus Schritt 2
+- `KEYSTORE_PASSWORD` — dein Keystore-Passwort
+- `KEY_ALIAS` — `cartsmart`
+- `KEY_PASSWORD` — dein Key-Passwort (meist identisch zum Keystore-Passwort)
+
+Sobald diese Secrets gesetzt sind, baut GitHub Actions automatisch optimierte, konsistent signierte **`CartSmart.apk`**-Dateien (~4–6 MB) und hängt sie bei `v*`-Tags direkt ans GitHub Release an.
 
 ---
 
