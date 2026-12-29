@@ -100,11 +100,11 @@ object ProductIconResolver {
         // Getränke
         IconRule("💧", listOf("wasser", "mineralwasser", "sprudel")),
         IconRule("🧃", listOf("saft", "orangensaft", "apfelsaft", "nektar", "smoothie")),
-        IconRule("🥤", listOf("cola", "limo", "limonade", "fanta", "sprite", "spezi", "mezzo mix", "schorle", "apfelschorle", "eistee", "mate", "bionade", "brause", "energydrink", "red bull", "kombucha", "tonic", "bitter lemon", "ginger ale")),
+        IconRule("🥤", listOf("cola", "limo", "limonade", "fanta", "sprite", "=spezi", "mezzo mix", "schorle", "apfelschorle", "eistee", "=mate", "bionade", "brause", "energydrink", "red bull", "kombucha", "tonic", "bitter lemon", "ginger ale")),
         IconRule("🍺", listOf("bier", "pils", "weizen", "radler", "malzbier")),
         IconRule("🍷", listOf("=wein", "rotwein", "weißwein", "glühwein")),
         IconRule("🥂", listOf("sekt", "prosecco", "aperol", "hugo")),
-        IconRule("🥃", listOf("gin", "rum", "wodka", "whisky", "likör", "eierlikör")),
+        IconRule("🥃", listOf("=gin", "=rum", "wodka", "whisky", "likör", "eierlikör")),
 
         // Süßigkeiten & Snacks
         IconRule("🍫", listOf("schoko", "schokolade", "praline", "riegel", "marzipan", "milchschnitte")),
@@ -114,7 +114,7 @@ object ProductIconResolver {
         IconRule("🥜", listOf("nüsse", "erdnüsse", "haselnüsse", "walnüsse", "mandeln", "cashews", "pistazien", "studentenfutter")),
 
         // Drogerie
-        IconRule("🧴", listOf("shampoo", "duschgel", "duschbad", "haarspülung", "conditioner", "haarkur", "haarspray", "haargel", "haarwachs", "lotion", "bodylotion", "creme", "handcreme", "gesichtscreme", "sonnencreme", "deo", "deoroller", "deospray", "parfüm", "aftershave", "labello", "lippenbalsam", "badesalz")),
+        IconRule("🧴", listOf("shampoo", "duschgel", "duschbad", "haarspülung", "conditioner", "haarkur", "haarspray", "haargel", "haarwachs", "lotion", "bodylotion", "creme", "handcreme", "gesichtscreme", "sonnencreme", "=deo", "deoroller", "deospray", "parfüm", "aftershave", "labello", "lippenbalsam", "badesalz")),
         IconRule("🧼", listOf("seife", "handseife")),
         IconRule("🪥", listOf("zahnpasta", "zahnbürste", "zahnseide", "mundspülung")),
         IconRule("🪒", listOf("rasier", "rasierschaum", "rasiergel", "rasierklingen")),
