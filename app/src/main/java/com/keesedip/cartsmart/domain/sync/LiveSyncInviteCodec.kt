@@ -13,12 +13,13 @@ data class LiveSyncInvite(
         get() = "cartsmart://join?r=$roomId&s=$inviteSecret"
 
     val webLink: String
-        get() = "https://keesedip.github.io/CartSmart-Android/join/?r=$roomId&s=$inviteSecret"
+        get() = "https://cartsmart.cloud.run/j/$roomId-$inviteSecret"
 }
 
 /**
  * Cryptographic token generator and forgiving parser for CartSmart Messenger invite links/codes.
- * Accepts HTTPS share links (`https://keesedip.github.io/CartSmart-Android/join/?r=...&s=...`),
+ * Accepts short HTTPS links (`https://cartsmart.cloud.run/j/ROOM-SECRET`),
+ * legacy HTTPS links (`https://keesedip.github.io/CartSmart-Android/join/?r=...&s=...`),
  * deep links (`cartsmart://join?r=...&s=...`), direct codes (`CS-ROOM-SECRET` or `ROOM-SECRET`),
  * or an entire pasted Messenger message containing any of these formats.
  */
@@ -30,12 +31,16 @@ object LiveSyncInviteCodec {
 
     private val secureRandom = SecureRandom()
     private val validTokenRegex = Regex("^[A-Za-z0-9_-]+$")
+    private val shortPathLinkRegex = Regex(
+        pattern = """https?://[^\s/]+/j/(?:CS-)?([A-Za-z0-9_]{8,32})-([A-Za-z0-9_]{16,64})\b""",
+        option = RegexOption.IGNORE_CASE,
+    )
     private val queryLinkRegex = Regex(
-        pattern = """(?:cartsmart://join|https?://[^\s/]+/CartSmart-Android/join/?)\?[^\s]*\br=([A-Za-z0-9_]{8,32})[^\s]*\bs=([A-Za-z0-9_]{16,64})""",
+        pattern = """(?:cartsmart://join|https?://[^\s/]+(?:/CartSmart-Android)?/join/?)\?[^\s]*\br=([A-Za-z0-9_]{8,32})[^\s]*\bs=([A-Za-z0-9_]{16,64})""",
         option = RegexOption.IGNORE_CASE,
     )
     private val queryLinkReverseRegex = Regex(
-        pattern = """(?:cartsmart://join|https?://[^\s/]+/CartSmart-Android/join/?)\?[^\s]*\bs=([A-Za-z0-9_]{16,64})[^\s]*\br=([A-Za-z0-9_]{8,32})""",
+        pattern = """(?:cartsmart://join|https?://[^\s/]+(?:/CartSmart-Android)?/join/?)\?[^\s]*\bs=([A-Za-z0-9_]{16,64})[^\s]*\br=([A-Za-z0-9_]{8,32})""",
         option = RegexOption.IGNORE_CASE,
     )
     private val prefixedCodeRegex = Regex(
@@ -52,7 +57,7 @@ object LiveSyncInviteCodec {
     )
 
     fun buildMessengerShareText(listName: String, listIcon: String, invite: LiveSyncInvite): String = buildString {
-        appendLine("$listIcon Gemeinsame CartSmart-Einkaufsliste „$listName“")
+        appendLine("$listIcon Gemeinsame Einkaufsliste „$listName“ (CartSmart)")
         appendLine()
         appendLine("Zum Beitreten einfach auf den Link tippen:")
         appendLine(invite.webLink)
@@ -65,6 +70,9 @@ object LiveSyncInviteCodec {
         if (rawInput.isNullOrBlank()) return null
         val trimmed = rawInput.trim()
 
+        shortPathLinkRegex.find(trimmed)?.let { m ->
+            return validated(m.groupValues[1], m.groupValues[2])
+        }
         queryLinkRegex.find(trimmed)?.let { m ->
             return validated(m.groupValues[1], m.groupValues[2])
         }

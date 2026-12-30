@@ -27,11 +27,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -64,6 +66,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -473,11 +476,13 @@ fun ShoppingListScreen(
                                             fontWeight = FontWeight.Medium,
                                             modifier = Modifier.weight(1f),
                                         )
-                                        Text(
-                                            text = suggestion.category.name,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
+                                        if (state.activeList.categorizationEnabled) {
+                                            Text(
+                                                text = suggestion.category.name,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -537,6 +542,7 @@ fun ShoppingListScreen(
                                 group = group,
                                 compact = compact,
                                 tapRowToCheck = state.settings.tapRowToCheck,
+                                showCategoryHeader = state.activeList.categorizationEnabled,
                                 highlightedItemId = state.highlightedItemId,
                                 onToggleCollapsed = { viewModel.toggleGroupCollapsed(group.category.id) },
                                 onToggleCart = viewModel::toggleCart,
@@ -677,12 +683,15 @@ fun ShoppingListScreen(
                 viewModel.selectList(id)
                 showListsDialog = false
             },
-            onCreateList = { name, icon ->
-                viewModel.createList(name, icon)
+            onCreateList = { name, icon, categorizationEnabled ->
+                viewModel.createList(name, icon, categorizationEnabled)
                 showListsDialog = false
             },
-            onUpdateList = { id, name, icon ->
-                viewModel.updateList(id, name, icon)
+            onUpdateList = { id, name, icon, categorizationEnabled ->
+                viewModel.updateList(id, name, icon, categorizationEnabled)
+            },
+            onToggleCategorization = { id, enabled ->
+                viewModel.setListCategorizationEnabled(id, enabled)
             },
             onDeleteList = { id ->
                 viewModel.deleteList(id)
@@ -725,6 +734,7 @@ fun ShoppingListScreen(
             categories = state.orderedCategories,
             lists = state.lists.map { it.list },
             learned = state.learned,
+            categorizationEnabled = state.activeList.categorizationEnabled,
             onDismiss = viewModel::closeEditItem,
             onDelete = { viewModel.deleteItem(item.id) },
             onSave = { name, note, catId, targetListId, resetLearned ->
@@ -741,20 +751,25 @@ private fun ListsManagerDialog(
     activeListId: String,
     onDismiss: () -> Unit,
     onSelectList: (String) -> Unit,
-    onCreateList: (String, String) -> Unit,
-    onUpdateList: (String, String, String) -> Unit,
+    onCreateList: (String, String, Boolean) -> Unit,
+    onUpdateList: (String, String, String, Boolean) -> Unit,
+    onToggleCategorization: (String, Boolean) -> Unit,
     onDeleteList: (String) -> Unit,
 ) {
     var editingList by remember { mutableStateOf<ShoppingList?>(null) }
     var nameInput by remember { mutableStateOf("") }
     var iconInput by remember { mutableStateOf("🛒") }
+    var categorizationInput by remember { mutableStateOf(true) }
     var pendingDelete by remember { mutableStateOf<ShoppingList?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Einkaufslisten") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 lists.forEach { entry ->
                     val isSelected = entry.list.id == activeListId
                     Surface(
@@ -768,53 +783,84 @@ private fun ListsManagerDialog(
                         border = if (isSelected) BorderStroke(1.5.dp, BrandEmerald) else null,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text(text = entry.list.icon, fontSize = 20.sp)
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = entry.list.name,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                val countText = if (entry.openCount == 1) {
-                                    "1 offener Artikel"
-                                } else {
-                                    "${entry.openCount} offene Artikel"
-                                }
-                                Text(
-                                    text = if (entry.list.isShared) "$countText · 🟢 Live" else countText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    editingList = entry.list
-                                    nameInput = entry.list.name
-                                    iconInput = entry.list.icon
-                                },
-                                modifier = Modifier.size(32.dp),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(Icons.Default.Edit, contentDescription = "Umbenennen", modifier = Modifier.size(17.dp))
-                            }
-                            if (lists.size > 1) {
-                                IconButton(
-                                    onClick = { pendingDelete = entry.list },
-                                    modifier = Modifier.size(32.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Default.Delete,
-                                        contentDescription = "Löschen",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(17.dp),
+                                Text(text = entry.list.icon, fontSize = 20.sp)
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = entry.list.name,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val countText = if (entry.openCount == 1) {
+                                        "1 offener Artikel"
+                                    } else {
+                                        "${entry.openCount} offene Artikel"
+                                    }
+                                    val metaParts = buildList {
+                                        add(countText)
+                                        if (entry.list.isShared) add("🟢 Live")
+                                        if (!entry.list.categorizationEnabled) add("Flach")
+                                    }
+                                    Text(
+                                        text = metaParts.joinToString(" · "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                                IconButton(
+                                    onClick = {
+                                        editingList = entry.list
+                                        nameInput = entry.list.name
+                                        iconInput = entry.list.icon
+                                        categorizationInput = entry.list.categorizationEnabled
+                                    },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Bearbeiten", modifier = Modifier.size(17.dp))
+                                }
+                                if (lists.size > 1) {
+                                    IconButton(
+                                        onClick = { pendingDelete = entry.list },
+                                        modifier = Modifier.size(32.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "Löschen",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "Kategorisierung",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Switch(
+                                    checked = entry.list.categorizationEnabled,
+                                    onCheckedChange = { enabled ->
+                                        onToggleCategorization(entry.list.id, enabled)
+                                        if (editingList?.id == entry.list.id) {
+                                            categorizationInput = enabled
+                                        }
+                                    },
+                                )
                             }
                         }
                     }
@@ -844,12 +890,13 @@ private fun ListsManagerDialog(
                             if (trimmed.isNotEmpty()) {
                                 val target = editingList
                                 if (target == null) {
-                                    onCreateList(trimmed, iconInput)
+                                    onCreateList(trimmed, iconInput, categorizationInput)
                                 } else {
-                                    onUpdateList(target.id, trimmed, iconInput)
+                                    onUpdateList(target.id, trimmed, iconInput, categorizationInput)
                                     editingList = null
                                     nameInput = ""
                                     iconInput = "🛒"
+                                    categorizationInput = true
                                 }
                             }
                         },
@@ -864,6 +911,28 @@ private fun ListsManagerDialog(
                             contentDescription = "Speichern",
                         )
                     }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = "Automatische Kategorisierung",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = "Aus = einfache Liste ohne Kategorien",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = categorizationInput,
+                        onCheckedChange = { categorizationInput = it },
+                    )
                 }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1074,6 +1143,7 @@ private fun BentoGlassCategoryCard(
     group: CategoryGroupUi,
     compact: Boolean,
     tapRowToCheck: Boolean,
+    showCategoryHeader: Boolean,
     highlightedItemId: String?,
     onToggleCollapsed: () -> Unit,
     onToggleCart: (String) -> Unit,
@@ -1112,78 +1182,85 @@ private fun BentoGlassCategoryCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Category Header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onToggleCollapsed)
-                    .padding(
-                        start = 16.dp,
-                        end = 14.dp,
-                        top = if (compact) 10.dp else 13.dp,
-                        bottom = if (compact) 6.dp else 8.dp,
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
+            // Category Header (omitted in flat list mode)
+            if (showCategoryHeader) {
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onToggleCollapsed)
+                        .padding(
+                            start = 16.dp,
+                            end = 14.dp,
+                            top = if (compact) 10.dp else 13.dp,
+                            bottom = if (compact) 6.dp else 8.dp,
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 4.dp, height = 18.dp)
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(catColor),
-                    )
-                    Text(
-                        text = group.category.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    val badge = if (group.inCartCount > 0) {
-                        "${group.inCartCount}/${group.items.size}"
-                    } else {
-                        "${group.items.size}"
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(99.dp),
-                        color = catColor.copy(alpha = 0.16f),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f),
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 4.dp, height = 18.dp)
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(catColor),
+                        )
                         Text(
-                            text = badge,
-                            style = MaterialTheme.typography.labelSmall,
+                            text = group.category.name,
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Default.ExpandMore,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .rotate(chevronRotation),
-                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val badge = if (group.inCartCount > 0) {
+                            "${group.inCartCount}/${group.items.size}"
+                        } else {
+                            "${group.items.size}"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(99.dp),
+                            color = catColor.copy(alpha = 0.16f),
+                        ) {
+                            Text(
+                                text = badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .rotate(chevronRotation),
+                        )
+                    }
                 }
             }
 
-            AnimatedVisibility(visible = !group.isCollapsed) {
+            AnimatedVisibility(visible = !showCategoryHeader || !group.isCollapsed) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 8.dp, end = 8.dp, bottom = 10.dp),
+                        .padding(
+                            start = 8.dp,
+                            end = 8.dp,
+                            top = if (showCategoryHeader) 0.dp else 8.dp,
+                            bottom = 10.dp,
+                        ),
                 ) {
                     // Stationary reorder container for unchecked items
                     Column(
@@ -1483,6 +1560,7 @@ private fun EditItemDialog(
     categories: List<CategoryInfo>,
     lists: List<ShoppingList>,
     learned: Map<String, String>,
+    categorizationEnabled: Boolean,
     onDismiss: () -> Unit,
     onDelete: () -> Unit,
     onSave: (String, String, String, String?, Boolean) -> Unit,
@@ -1507,9 +1585,11 @@ private fun EditItemDialog(
         ?: categories.first()
 
     val selectedList = lists.firstOrNull { it.id == selectedListId } ?: lists.firstOrNull()
+    val showCategoryControls = selectedList?.categorizationEnabled ?: categorizationEnabled
 
-    val previewIcon = remember(name, selectedCat.icon) {
-        ProductIconResolver.resolveIcon(name, selectedCat.icon)
+    val previewIcon = remember(name, selectedCat.icon, selectedList?.icon, showCategoryControls) {
+        val fallbackIcon = if (showCategoryControls) selectedCat.icon else (selectedList?.icon ?: "🛒")
+        ProductIconResolver.resolveIcon(name, fallbackIcon)
     }
 
     AlertDialog(
@@ -1521,7 +1601,7 @@ private fun EditItemDialog(
             ) {
                 ProductIconTile(
                     icon = previewIcon,
-                    accentColor = parseHexColor(selectedCat.colorHex),
+                    accentColor = if (showCategoryControls) parseHexColor(selectedCat.colorHex) else BrandEmerald,
                     size = 38.dp,
                 )
                 Text("Artikel bearbeiten")
@@ -1544,35 +1624,37 @@ private fun EditItemDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                ExposedDropdownMenuBox(
-                    expanded = catDropdownExpanded,
-                    onExpandedChange = { catDropdownExpanded = !catDropdownExpanded },
-                ) {
-                    OutlinedTextField(
-                        value = "${selectedCat.icon} ${selectedCat.name}",
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Kategorie") },
-                        trailingIcon = {
-                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = catDropdownExpanded)
-                        },
-                        modifier = Modifier
-                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                            .fillMaxWidth(),
-                    )
-                    ExposedDropdownMenu(
+                if (showCategoryControls) {
+                    ExposedDropdownMenuBox(
                         expanded = catDropdownExpanded,
-                        onDismissRequest = { catDropdownExpanded = false },
+                        onExpandedChange = { catDropdownExpanded = !catDropdownExpanded },
                     ) {
-                        categories.forEach { cat ->
-                            DropdownMenuItem(
-                                text = { Text("${cat.icon} ${cat.name}") },
-                                onClick = {
-                                    selectedCatId = cat.id
-                                    resetLearned = false
-                                    catDropdownExpanded = false
-                                },
-                            )
+                        OutlinedTextField(
+                            value = "${selectedCat.icon} ${selectedCat.name}",
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Kategorie") },
+                            trailingIcon = {
+                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = catDropdownExpanded)
+                            },
+                            modifier = Modifier
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                .fillMaxWidth(),
+                        )
+                        ExposedDropdownMenu(
+                            expanded = catDropdownExpanded,
+                            onDismissRequest = { catDropdownExpanded = false },
+                        ) {
+                            categories.forEach { cat ->
+                                DropdownMenuItem(
+                                    text = { Text("${cat.icon} ${cat.name}") },
+                                    onClick = {
+                                        selectedCatId = cat.id
+                                        resetLearned = false
+                                        catDropdownExpanded = false
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -1609,7 +1691,7 @@ private fun EditItemDialog(
                         }
                     }
                 }
-                if (hadLearned && !resetLearned) {
+                if (showCategoryControls && hadLearned && !resetLearned) {
                     TextButton(
                         onClick = {
                             resetLearned = true

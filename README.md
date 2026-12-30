@@ -12,10 +12,10 @@ Entwickelt als eigenständige native Android-App auf Basis von [HA-CartSmart](ht
 ## Funktionen
 
 - **Liquid Bento Glass Design (Hell & Dunkel)** — moderne, halbtransparente Glas-Karten auf sanftem Mesh-Hintergrund, schwebende Such-/Eingabekapsel und ergonomisches **Einhand-Glas-Dock** ganz unten (optional Material You ab Android 12)
-- **Mehrere Einkaufslisten** — beliebig viele Listen (z. B. *Supermarkt*, *Drogerie*, *Baumarkt*) mit eigenem Icon anlegen, umbenennen, wechseln, löschen und Artikel zwischen Listen verschieben
+- **Mehrere Einkaufslisten (mit individueller Kategorisierung)** — beliebig viele Listen (z. B. *Supermarkt*, *Drogerie*, *Baumarkt*) mit eigenem Icon anlegen, umbenennen, wechseln, löschen, Artikel verschieben und die **automatische Kategorisierung pro Liste einzeln an- oder ausschalten** (flache Liste)
 - **Spracheingabe** — Mikrofon-Button in der Eingabekapsel zum schnellen Diktieren neuer Artikel (auch mehrere durch Komma getrennt)
 - **Einzelne Produktsymbolbilder** — über 150 lokale Produktsymbole (🍎 Äpfel, 🍅 Tomaten, 🥛 Milch, 🥩 Hackfleisch, 🥖 Brot, 🫧 Spülmaschinentabs u. v. m.) in abgerundeten Glas-Kacheln neben jedem Artikel
-- **Gemeinsamer Echtzeit-Live-Sync per Messenger (Optional)** — teile jede Liste mit 1 Tipp per WhatsApp, Signal oder Telegram (Einladungslink & Code, ohne Account/Login via Firebase Anonymous Auth + Firestore Offline-Cache); Änderungen synchronisieren sich live und auch nach Funklöchern im Supermarkt automatisch
+- **Gemeinsamer Echtzeit-Live-Sync per Messenger (Optional)** — teile jede Liste mit 1 Tipp per WhatsApp, Signal oder Telegram über einen **kurzen Link (`https://cartsmart.cloud.run/j/…`)** mit Android App Links (direkter App-Start ohne Konto via Firebase Anonymous Auth + Firestore Offline-Cache)
 - **Direktes Sortieren am ⋮⋮-Griff (ohne Gedrückthalten)** — Produkte innerhalb einer Kategorie **und** Kategorien im Ladenweg sofort beim Berühren des `⋮⋮`-Griffs verschieben (0 ms Verzögerung, ohne Scroll-Konflikte)
 - **Automatische lokale Kategorisierung** — 17 Standardkategorien mit Icons, Farben und umfangreicher deutscher Wortliste (100 % lokal, keine KI/Cloud)
 - **Live-Kategorievorschau & Autovervollständigung** — erkannte Kategorie direkt beim Tippen sehen, bei Bedarf vorab ändern oder Vorschläge aus „Schon mal gekauft“ übernehmen

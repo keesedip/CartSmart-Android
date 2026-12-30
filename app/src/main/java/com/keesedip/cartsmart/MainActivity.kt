@@ -77,10 +77,13 @@ class MainActivity : ComponentActivity() {
         val data = intent?.data ?: return
         val isCustomScheme = data.scheme.equals("cartsmart", ignoreCase = true) &&
             data.host.equals("join", ignoreCase = true)
-        val isHttpsInvite = data.scheme.equals("https", ignoreCase = true) &&
+        val isShortCloudRun = data.scheme.equals("https", ignoreCase = true) &&
+            data.host.equals("cartsmart.cloud.run", ignoreCase = true) &&
+            (data.path?.startsWith("/j/") == true || data.path?.startsWith("/join") == true)
+        val isLegacyGithub = data.scheme.equals("https", ignoreCase = true) &&
             data.host.equals("keesedip.github.io", ignoreCase = true) &&
             (data.path?.startsWith("/CartSmart-Android/join") == true)
-        if (isCustomScheme || isHttpsInvite) {
+        if (isCustomScheme || isShortCloudRun || isLegacyGithub) {
             viewModel.joinSharedListFromInput(data.toString())
         }
     }
