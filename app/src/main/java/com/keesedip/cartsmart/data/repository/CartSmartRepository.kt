@@ -142,7 +142,11 @@ class CartSmartRepository(
         }
     }
 
-    suspend fun createList(name: String, icon: String): String? {
+    suspend fun createList(
+        name: String,
+        icon: String,
+        categorizationEnabled: Boolean = true,
+    ): String? {
         val cleanName = name.trim().take(40)
         if (cleanName.isEmpty()) return null
         ensureDefaultListExists()
@@ -156,12 +160,18 @@ class CartSmartRepository(
                 icon = cleanIcon,
                 sortOrder = nextSort,
                 createdAt = System.currentTimeMillis(),
+                categorizationEnabled = categorizationEnabled,
             )
         )
         return newId
     }
 
-    suspend fun updateList(listId: String, name: String, icon: String) {
+    suspend fun updateList(
+        listId: String,
+        name: String,
+        icon: String,
+        categorizationEnabled: Boolean? = null,
+    ) {
         val cleanName = name.trim().take(40)
         if (cleanName.isEmpty()) return
         val existing = dao.getAllLists().firstOrNull { it.id == listId }
@@ -173,10 +183,22 @@ class CartSmartRepository(
                 createdAt = System.currentTimeMillis(),
             )
         val cleanIcon = icon.trim().take(8).ifEmpty { DEFAULT_LIST_ICON }
-        val updated = existing.copy(name = cleanName, icon = cleanIcon)
+        val updated = existing.copy(
+            name = cleanName,
+            icon = cleanIcon,
+            categorizationEnabled = categorizationEnabled ?: existing.categorizationEnabled,
+        )
         dao.upsertList(updated)
         if (!updated.syncRoomId.isNullOrBlank()) {
             liveSync?.pushListMetadataAsync(updated.toDomain())
+        }
+    }
+
+    suspend fun setListCategorizationEnabled(listId: String, enabled: Boolean) {
+        ensureDefaultListExists()
+        val existing = dao.getAllLists().firstOrNull { it.id == listId } ?: return
+        if (existing.categorizationEnabled != enabled) {
+            dao.upsertList(existing.copy(categorizationEnabled = enabled))
         }
     }
 

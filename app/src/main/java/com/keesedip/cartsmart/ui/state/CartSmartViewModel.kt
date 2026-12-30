@@ -13,6 +13,7 @@ import com.keesedip.cartsmart.domain.classifier.ItemClassifier
 import com.keesedip.cartsmart.domain.model.AppSettings
 import com.keesedip.cartsmart.domain.model.CategoryInfo
 import com.keesedip.cartsmart.domain.model.FALLBACK_CATEGORY
+import com.keesedip.cartsmart.domain.model.FLAT_LIST_CATEGORY_ID
 import com.keesedip.cartsmart.domain.model.ItemStatus
 import com.keesedip.cartsmart.domain.model.ShoppingItem
 import com.keesedip.cartsmart.domain.model.ThemeMode
@@ -141,20 +142,42 @@ class CartSmartViewModel(
         val openItems = activeItems.filter { it.status == ItemStatus.NEEDS_ACTION }
         val inCartCount = openItems.count { it.inCart }
 
-        val itemsByCategory = openItems.groupBy { item ->
-            ItemClassifier.resolveCategory(item.summary, snap.learned, orderedIds)
-        }
-
-        val groups = orderedInfos.mapNotNull { catInfo ->
-            val rows = itemsByCategory[catInfo.id]
-                ?.sortedWith(compareBy<ShoppingItem> { it.inCart }.thenBy { it.sortOrder }.thenBy { it.updatedAt })
-                ?: return@mapNotNull null
-            CategoryGroupUi(
-                category = catInfo,
-                items = rows,
-                inCartCount = rows.count { it.inCart },
-                isCollapsed = catInfo.id in ui.collapsedCategories,
+        val categorizationEnabled = activeList.categorizationEnabled
+        val groups = if (categorizationEnabled) {
+            val itemsByCategory = openItems.groupBy { item ->
+                ItemClassifier.resolveCategory(item.summary, snap.learned, orderedIds)
+            }
+            orderedInfos.mapNotNull { catInfo ->
+                val rows = itemsByCategory[catInfo.id]
+                    ?.sortedWith(compareBy<ShoppingItem> { it.inCart }.thenBy { it.sortOrder }.thenBy { it.updatedAt })
+                    ?: return@mapNotNull null
+                CategoryGroupUi(
+                    category = catInfo,
+                    items = rows,
+                    inCartCount = rows.count { it.inCart },
+                    isCollapsed = catInfo.id in ui.collapsedCategories,
+                )
+            }
+        } else if (openItems.isNotEmpty()) {
+            val sortedOpen = openItems.sortedWith(
+                compareBy<ShoppingItem> { it.inCart }.thenBy { it.sortOrder }.thenBy { it.updatedAt }
             )
+            listOf(
+                CategoryGroupUi(
+                    category = CategoryInfo(
+                        id = FLAT_LIST_CATEGORY_ID,
+                        name = activeList.name,
+                        icon = activeList.icon,
+                        colorHex = "#1FA368",
+                        isBuiltin = true,
+                    ),
+                    items = sortedOpen,
+                    inCartCount = inCartCount,
+                    isCollapsed = false,
+                )
+            )
+        } else {
+            emptyList()
         }
 
         val openKeys = openItems.map { ItemClassifier.normalizeKey(it.summary) }.toSet()
@@ -168,7 +191,7 @@ class CartSmartViewModel(
             }
 
         val trimmedQuery = ui.queryText.trim()
-        val previewCategory = if (trimmedQuery.isNotEmpty()) {
+        val previewCategory = if (categorizationEnabled && trimmedQuery.isNotEmpty()) {
             val catId = ui.pendingCategoryOverride?.takeIf { it in orderedIds }
                 ?: ItemClassifier.resolveCategory(trimmedQuery, snap.learned, orderedIds)
             resolveCategoryInfo(catId)
@@ -218,8 +241,8 @@ class CartSmartViewModel(
             learnedEntries = learnedEntries,
             queryText = ui.queryText,
             previewCategory = previewCategory,
-            pendingCategoryOverride = ui.pendingCategoryOverride,
-            showQuickCategoryPicker = ui.showQuickCategoryPicker,
+            pendingCategoryOverride = if (categorizationEnabled) ui.pendingCategoryOverride else null,
+            showQuickCategoryPicker = categorizationEnabled && ui.showQuickCategoryPicker,
             suggestions = suggestions,
             editingItem = editingItem,
             highlightedItemId = ui.highlightedItemId,
@@ -251,9 +274,9 @@ class CartSmartViewModel(
         }
     }
 
-    fun createList(name: String, icon: String) {
+    fun createList(name: String, icon: String, categorizationEnabled: Boolean = true) {
         viewModelScope.launch {
-            val newId = repository.createList(name, icon)
+            val newId = repository.createList(name, icon, categorizationEnabled)
             if (newId != null) {
                 settingsRepository.setActiveListId(newId)
                 showSnackbar("Liste „${name.trim()}“ erstellt")
@@ -261,9 +284,23 @@ class CartSmartViewModel(
         }
     }
 
-    fun updateList(listId: String, name: String, icon: String) {
+    fun updateList(listId: String, name: String, icon: String, categorizationEnabled: Boolean? = null) {
         viewModelScope.launch {
-            repository.updateList(listId, name, icon)
+            repository.updateList(listId, name, icon, categorizationEnabled)
+        }
+    }
+
+    fun setListCategorizationEnabled(listId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setListCategorizationEnabled(listId, enabled)
+            if (!enabled && uiState.value.activeList.id == listId) {
+                transient.update {
+                    it.copy(
+                        pendingCategoryOverride = null,
+                        showQuickCategoryPicker = false,
+                    )
+                }
+            }
         }
     }
 
@@ -624,8 +661,12 @@ class CartSmartViewModel(
             sb.append("Alles erledigt!")
             return sb.toString()
         }
+        val showCategories = current.activeList.categorizationEnabled
+        if (!showCategories) sb.append("\n")
         for (group in current.groups) {
-            sb.append("\n${group.category.icon} ${group.category.name}\n")
+            if (showCategories) {
+                sb.append("\n${group.category.icon} ${group.category.name}\n")
+            }
             for (item in group.items) {
                 val mark = if (item.inCart) "☑" else "☐"
                 val noteSuffix = if (item.note.isNotBlank()) " (${item.note})" else ""

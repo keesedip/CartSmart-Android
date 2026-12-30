@@ -1,0 +1,13 @@
+{
+  "name": "cartsmart-link",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Zero-dependency short invite link & Android App Links service for CartSmart Android",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

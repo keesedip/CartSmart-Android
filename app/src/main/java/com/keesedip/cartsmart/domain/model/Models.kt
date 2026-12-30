@@ -3,6 +3,7 @@ package com.keesedip.cartsmart.domain.model
 import kotlinx.serialization.Serializable
 
 const val FALLBACK_CATEGORY = "Sonstiges"
+const val FLAT_LIST_CATEGORY_ID = "__flat__"
 const val DEFAULT_LIST_ID = "default"
 const val DEFAULT_LIST_NAME = "Einkaufsliste"
 const val DEFAULT_LIST_ICON = "🛒"
@@ -20,6 +21,7 @@ data class ShoppingList(
     val icon: String = DEFAULT_LIST_ICON,
     val sortOrder: Int = 0,
     val createdAt: Long = 0L,
+    val categorizationEnabled: Boolean = true,
     val syncRoomId: String? = null,
     val syncSecret: String? = null,
     val syncOwnerUid: String? = null,
