@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CartSmart Android – Offline-first Einkaufsliste nach deinem Ladenweg</title>
+  <meta
+    name="description"
+    content="CartSmart für Android: Moderne, werbefreie Offline-Einkaufsliste im Liquid-Glass-Design mit automatischer lokaler Kategorisierung, individuellem Ladenweg, Spracheingabe und optionalem Live-Sync per WhatsApp."
+  />
+  <meta name="theme-color" content="#1fa368" />
+  <meta property="og:title" content="CartSmart Android – Einkaufen nach deinem Ladenweg" />
+  <meta
+    property="og:description"
+    content="100 % eigenständige, werbefreie Android-Einkaufsliste. Offline-first, 150+ Produktsymbole, Direkt-Drag, pro Liste abschaltbare Kategorisierung und optionaler Live-Sync per kurzem Link."
+  />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://keesedip.github.io/CartSmart-Android/" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@700;800&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand" href="#top" aria-label="CartSmart Android Startseite">
+        <img class="brand-mark" src="./favicon.svg" alt="" width="34" height="34" />
+        <span>CartSmart</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Hauptnavigation">
+        <a href="#funktionen">Funktionen</a>
+        <a href="#live-sync">Live-Sync</a>
+        <a href="#installation">Installation</a>
+        <a href="#datenschutz">Datenschutz</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Design umschalten">
+          <svg id="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg id="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+          </svg>
+        </button>
+
+        <a
+          class="btn btn-primary btn-sm nav-download-desktop"
+          href="https://github.com/keesedip/CartSmart-Android/releases/latest"
+          data-apk-download
+        >
+          APK laden
+        </a>
+
+        <button
+          id="menu-toggle"
+          class="icon-btn nav-menu-btn"
+          type="button"
+          aria-label="Menü öffnen"
+          aria-expanded="false"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <path d="M4 7h16M4 12h16M4 17h16"></path>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div id="mobile-drawer" class="mobile-drawer" aria-label="Mobile Navigation">
+      <a href="#funktionen">Funktionen</a>
+      <a href="#live-sync">Live-Sync per Messenger</a>
+      <a href="#installation">Installation (APK)</a>
+      <a href="#datenschutz">Datenschutz &amp; Technik</a>
+      <a href="https://github.com/keesedip/CartSmart-Android/releases/latest" data-apk-download>
+        Aktuelle APK herunterladen →
+      </a>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <p class="hero-eyebrow">Native Android-App · Kotlin &amp; Jetpack Compose</p>
+          <h1>Einkaufen nach deinem Ladenweg.</h1>
+          <p class="hero-lead">
+            CartSmart sortiert deine Einkäufe automatisch nach deinem persönlichen Laufweg im Supermarkt —
+            komplett offline, werbefrei und ohne Konto. Wenn du willst, teilst du jede Liste mit einem
+            kurzen Link per WhatsApp live mit deiner Familie.
+          </p>
+
+          <div class="hero-cta">
+            <a
+              id="hero-download-btn"
+              class="btn btn-primary btn-lg"
+              href="https://github.com/keesedip/CartSmart-Android/releases/latest"
+              data-apk-download
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              APK herunterladen
+            </a>
+
+            <a
+              class="btn btn-secondary btn-lg"
+              href="https://github.com/keesedip/CartSmart-Android"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Auf GitHub ansehen
+            </a>
+          </div>
+
+          <p id="release-meta" class="release-meta">
+            Android 8.0+ · Signierte APK · Open Source (MIT)
+          </p>
+
+          <div class="hero-metrics">
+            <div>
+              <div class="metric-value">150+</div>
+              <div class="metric-label">Produktsymbole</div>
+            </div>
+            <div>
+              <div class="metric-value">17</div>
+              <div class="metric-label">Lokale Kategorien</div>
+            </div>
+            <div>
+              <div class="metric-value">0 €</div>
+              <div class="metric-label">Keine Werbung</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Interactive Live Phone Demo -->
+        <div class="demo-wrap">
+          <div class="phone-shell" aria-label="Interaktive Vorschau der CartSmart App">
+            <div class="phone-topbar">
+              <div class="phone-title">
+                <span>🛒</span>
+                <span>Supermarkt</span>
+              </div>
+              <div class="phone-pills">
+                <button
+                  id="demo-cat-toggle"
+                  class="demo-toggle-btn active"
+                  type="button"
+                  title="Kategorisierung für diese Liste umschalten"
+                >
+                  Kategorien: An
+                </button>
+                <div class="demo-progress-pill">
+                  <span id="demo-progress-text" class="demo-progress-text">1 / 5</span>
+                  <span class="demo-progress-track">
+                    <span id="demo-progress-bar" class="demo-progress-bar"></span>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <form id="demo-form" class="demo-input-capsule" autocomplete="off">
+              <input
+                id="demo-input"
+                type="text"
+                placeholder="Artikel testen, z. B. 500g Nudeln…"
+                aria-label="Artikel zur Live-Vorschau hinzufügen"
+              />
+              <span id="demo-cat-preview" class="demo-cat-preview" style="display:none"></span>
+              <button class="demo-add-btn" type="submit" aria-label="Artikel hinzufügen">+</button>
+            </form>
+
+            <div class="demo-quick-chips" aria-label="Schnellbeispiele">
+              <button class="quick-chip" type="button" data-demo-chip="500g Hackfleisch">+ 500g Hackfleisch</button>
+              <button class="quick-chip" type="button" data-demo-chip="2x Mozzarella">+ 2x Mozzarella</button>
+              <button class="quick-chip" type="button" data-demo-chip="1 kg Äpfel">+ 1 kg Äpfel</button>
+              <button class="quick-chip" type="button" data-demo-chip="Kaffee">+ Kaffee</button>
+            </div>
+
+            <div id="demo-list-area" class="demo-list-area"></div>
+
+            <div class="demo-dock">
+              <button id="demo-dock-btn" class="demo-dock-btn" type="button">
+                Einkauf abschließen
+              </button>
+            </div>
+          </div>
+          <p class="demo-caption">
+            Live-Vorschau: Artikel eintippen, abhaken oder oben zwischen Kategorien &amp; flacher Liste wechseln.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features Section -->
+    <section id="funktionen" class="section">
+      <div class="container">
+        <div class="section-header reveal">
+          <p class="section-eyebrow">Funktionen</p>
+          <h2>Alles, was im Supermarkt wirklich zählt.</h2>
+          <p>
+            Gebaut für schnelle Einhand-Bedienung zwischen Obsttheke und Kasse — ohne Überladung,
+            ohne Cloud-Zwang und mit spürbarer Liebe zum Detail.
+          </p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="glass-card reveal">
+            <div class="card-kicker">Ladenweg &amp; Kategorien</div>
+            <h3>Automatisch sortiert — oder bewusst flach</h3>
+            <p>
+              17 lokale Standardkategorien erkennen deutsche Lebensmittel direkt beim Tippen.
+              Sortiere sie nach deinem Supermarkt, lege eigene Kategorien mit 18 Farben &amp; 50 Emojis an
+              — oder schalte die Kategorisierung für einzelne Listen (z. B. Baumarkt) einfach aus.
+            </p>
+          </article>
+
+          <article class="glass-card reveal">
+            <div class="card-kicker">Direkt-Drag</div>
+            <h3>Sofort verschieben ohne Gedrückthalten</h3>
+            <p>
+              Greife Produkte innerhalb einer Kategorie oder Kategorien im Ladenweg direkt am
+              <code>⋮⋮</code>-Griff und ziehe sie ohne Wartezeit an die gewünschte Stelle — ohne
+              Scroll-Konflikte und mit sauberem Haptic Feedback.
+            </p>
+          </article>
+
+          <article class="glass-card reveal">
+            <div class="card-kicker">Mehrere Listen &amp; Sprache</div>
+            <h3>Supermarkt, Drogerie &amp; Diktierfunktion</h3>
+            <p>
+              Verwalte beliebig viele Listen mit eigenem Icon, verschiebe Artikel zwischen Listen
+              und diktiere neue Einkäufe per Mikrofon — auch mehrere Artikel in einem Satz durch Komma
+              getrennt.
+            </p>
+          </article>
+
+          <article class="glass-card reveal">
+            <div class="card-kicker">Liquid Bento Glass</div>
+            <h3>Einhand-Dock, Produktsymbole &amp; Dark Mode</h3>
+            <p>
+              Über 150 lokale Produktsymbole (🍎, 🥛, 🥖, 🫧 u. v. m.) erleichtern das Erkennen auf einen
+              Blick. Das schwebende Einhand-Dock hält Ladenweg, Abschluss und Optionen immer in
+              Daumenreichweite — hell, dunkel oder mit Material You.
+            </p>
+          </article>
+
+          <article class="glass-card reveal">
+            <div class="card-kicker">Mengen &amp; Lernfunktion</div>
+            <h3>Erkennt Mengen und merkt sich Korrekturen</h3>
+            <p>
+              Angaben wie <code>2 l Milch</code>, <code>500g Hackfleisch</code> oder <code>Sahne 2x</code>
+              werden als kompakte Badges dargestellt. Korrigierst du eine Kategorie, merkt CartSmart sich
+              das lokal — inklusive Verwaltung aller gelernten Zuordnungen.
+            </p>
+          </article>
+
+          <article class="glass-card reveal">
+            <div class="card-kicker">Offline-Backup</div>
+            <h3>JSON-Export &amp; intelligenter Offline-Merge</h3>
+            <p>
+              Exportiere alle Listen, deinen Ladenweg und gelernte Kategorien jederzeit als
+              <code>.json</code>-Datei, teile sie lokal oder führe Stände von zwei Geräten konflikt- und
+              verlustfrei wieder zusammen.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Sync Showcase -->
+    <section id="live-sync" class="section">
+      <div class="container">
+        <div class="sync-panel reveal">
+          <div>
+            <p class="section-eyebrow">Optionaler Echtzeit-Sync</p>
+            <h2 style="font-family:var(--font-display);font-size:clamp(1.65rem,2.8vw,2.2rem);font-weight:800;letter-spacing:-0.03em;margin:0 0 12px;line-height:1.15;">
+              Gemeinsam einkaufen — per kurzem WhatsApp-Link.
+            </h2>
+            <p style="color:var(--text-secondary);margin:0;">
+              Standardmäßig bleibt jede Liste zu 100 % lokal auf deinem Gerät. Möchtest du eine Liste
+              mit Partner oder Familie teilen, verbindest du sie mit einem Tipp.
+            </p>
+
+            <ol class="step-list">
+              <li>
+                <span class="step-num">1</span>
+                <div>
+                  <strong>Live-Sync starten (ohne Konto)</strong>
+                  <span>Im Header auf das Teilen-Symbol tippen — anonyme Anmeldung läuft unsichtbar im Hintergrund.</span>
+                </div>
+              </li>
+              <li>
+                <span class="step-num">2</span>
+                <div>
+                  <strong>Kurzen Link per Messenger senden</strong>
+                  <span>CartSmart erzeugt einen kompakten <code>https://cartsmart.cloud.run/j/…</code>-Link für WhatsApp, Signal oder Telegram.</span>
+                </div>
+              </li>
+              <li>
+                <span class="step-num">3</span>
+                <div>
+                  <strong>Direkter App-Start &amp; Funkloch-Puffer</strong>
+                  <span>Verifizierte Android App Links öffnen CartSmart direkt. Im Supermarkt-Funkloch puffert Firestore lokal und gleicht bei Empfang automatisch ab.</span>
+                </div>
+              </li>
+            </ol>
+          </div>
+
+          <div class="chat-preview" aria-label="Beispiel einer geteilten Messenger-Nachricht">
+            <div class="chat-meta">
+              <span>WhatsApp / Signal Vorschau</span>
+              <span>● Echtzeit aktiv</span>
+            </div>
+            <div class="chat-bubble">
+              🛒 Gemeinsame Einkaufsliste „Supermarkt“ (CartSmart)<br /><br />
+              Zum Beitreten einfach auf den Link tippen:<br />
+              <span class="chat-link">https://cartsmart.cloud.run/j/K9M42XPQ-7R3N5B8W4T6Y9H2M</span><br />
+              Alternativ Code in CartSmart unter „Teilen → Beitreten“ einfügen:
+              <span class="chat-code">CS-K9M42XPQ-7R3N5B8W4T6Y9H2M</span>
+            </div>
+            <p class="sync-footnote">
+              Gesichert über geprüfte Firestore-Regeln in Europa (<code>europe-west1</code>): Zugriff nur für
+              Mitglieder mit gültigem, UID-gebundenem Einladungstoken.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Installation Section -->
+    <section id="installation" class="section">
+      <div class="container">
+        <div class="section-header reveal">
+          <p class="section-eyebrow">Installation</p>
+          <h2>In einer Minute auf deinem Android-Handy.</h2>
+          <p>
+            CartSmart wird direkt als konsistent signierte Release-APK über GitHub ausgeliefert —
+            Updates lassen sich später einfach ohne Datenverlust drüberinstallieren.
+          </p>
+        </div>
+
+        <div class="install-grid">
+          <div class="glass-card reveal">
+            <div class="install-step-num">SCHRITT 01</div>
+            <h3>Signierte APK laden</h3>
+            <p>
+              Lade die aktuelle <code>CartSmart.apk</code> direkt über den Button unten oder aus den
+              GitHub Releases herunter (Android 8.0 / API 26 oder neuer).
+            </p>
+          </div>
+
+          <div class="glass-card reveal">
+            <div class="install-step-num">SCHRITT 02</div>
+            <h3>Datei öffnen &amp; installieren</h3>
+            <p>
+              Tippe die heruntergeladene APK auf deinem Smartphone an. Falls Android fragt, erlaube
+              einmalig die Installation aus deinem Browser oder Dateimanager.
+            </p>
+          </div>
+
+          <div class="glass-card reveal">
+            <div class="install-step-num">SCHRITT 03</div>
+            <h3>Verlustfrei aktualisieren</h3>
+            <p>
+              Alle Releases werden automatisch mit demselben Signaturschlüssel gebaut — neue Versionen
+              übernehmen deine Listen, Kategorien und deinen Ladenweg nahtlos.
+            </p>
+          </div>
+        </div>
+
+        <div class="install-cta-bar reveal">
+          <a
+            class="btn btn-primary btn-lg"
+            href="https://github.com/keesedip/CartSmart-Android/releases/latest"
+            data-apk-download
+          >
+            Aktuelle CartSmart.apk laden
+          </a>
+          <a
+            class="btn btn-ghost btn-lg"
+            href="https://github.com/keesedip/CartSmart-Android/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Alle Releases &amp; Changelog →
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Privacy & Architecture -->
+    <section id="datenschutz" class="section">
+      <div class="container">
+        <div class="section-header reveal">
+          <p class="section-eyebrow">Privatsphäre &amp; Architektur</p>
+          <h2>Transparent, lokal und komplett Open Source.</h2>
+          <p>
+            Keine versteckten Tracker, keine Abos und kein Account-Zwang — der komplette Quellcode ist
+            öffentlich auf GitHub einsehbar.
+          </p>
+        </div>
+
+        <div class="two-col">
+          <div class="glass-card reveal">
+            <div class="card-kicker">Datenschutz</div>
+            <h3>Deine Listen gehören dir</h3>
+            <ul class="check-list">
+              <li>100 % werbefrei, ohne Analytics-SDKs und ohne Nutzerkonten</li>
+              <li>Lokale Speicherung in einer Room-SQLite-Datenbank direkt auf deinem Gerät</li>
+              <li>Automatische Kategorisierung &amp; 150+ Produktsymbole laufen vollständig offline ohne KI-Cloud</li>
+              <li>Cloud-Sync nur für Listen, die du aktiv teilst — jederzeit mit einem Tipp trennbar (lokale Kopie bleibt erhalten)</li>
+            </ul>
+          </div>
+
+          <div class="glass-card reveal">
+            <div class="card-kicker">Technik-Stack</div>
+            <h3>Nativ für modernes Android gebaut</h3>
+            <ul class="check-list">
+              <li>Kotlin 2.0, Jetpack Compose &amp; Material 3 mit adaptivem Hell-/Dunkel-Design</li>
+              <li>Room SQLite mit verlustfreien Schema-Migrationen &amp; Jetpack DataStore</li>
+              <li>Firebase Anonymous Auth &amp; Cloud Firestore Enterprise (EU: <code>europe-west1</code>) mit lokalem Offline-Cache</li>
+              <li>Entstanden aus dem Home-Assistant-Projekt <a href="https://github.com/keesedip/HA-CartSmart" target="_blank" rel="noopener noreferrer" style="color:var(--brand-ink);text-decoration:underline;">HA-CartSmart</a></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Support / Community -->
+    <section class="section" style="padding-top:24px;">
+      <div class="container">
+        <div class="support-banner reveal">
+          <div>
+            <h3>Gefällt dir CartSmart?</h3>
+            <p>
+              CartSmart ist ein freies Open-Source-Projekt unter MIT-Lizenz. Feedback, Ideen auf GitHub
+              oder ein kleiner Kaffee helfen dabei, die App weiterzuentwickeln.
+            </p>
+          </div>
+          <div class="support-actions">
+            <a
+              class="btn btn-primary"
+              href="https://www.paypal.me/payfourit"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              ☕ Projekt unterstützen
+            </a>
+            <a
+              class="btn btn-secondary"
+              href="https://github.com/keesedip/CartSmart-Android/issues"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Feedback &amp; Ideen
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>© CartSmart Android · Open Source unter MIT-Lizenz</div>
+      <div class="footer-links">
+        <a href="https://github.com/keesedip/CartSmart-Android" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/keesedip/CartSmart-Android/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/keesedip/HA-CartSmart" target="_blank" rel="noopener noreferrer">HA-CartSmart</a>
+        <a href="https://www.paypal.me/payfourit" target="_blank" rel="noopener noreferrer">Spenden</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -5,7 +5,10 @@
 Entwickelt als eigenständige native Android-App auf Basis von [HA-CartSmart](https://github.com/keesedip/HA-CartSmart) — komplett ohne Home Assistant, ohne Cloud und ohne Account.
 
 [![Android CI & APK Build](https://github.com/keesedip/CartSmart-Android/actions/workflows/android.yml/badge.svg)](https://github.com/keesedip/CartSmart-Android/actions/workflows/android.yml)
+[![GitHub Page](https://img.shields.io/badge/Projektseite-Live--Demo-1fa368.svg)](https://keesedip.github.io/CartSmart-Android/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2d8659.svg)](LICENSE)
+
+🌐 **Projektseite & interaktive Live-Demo:** [keesedip.github.io/CartSmart-Android](https://keesedip.github.io/CartSmart-Android/)
 
 ---
 
