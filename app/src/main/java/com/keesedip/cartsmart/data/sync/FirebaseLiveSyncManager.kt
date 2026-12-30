@@ -13,12 +13,18 @@ import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.PersistentCacheSettings
 import com.keesedip.cartsmart.data.local.CartSmartDao
+import com.keesedip.cartsmart.data.local.CategoryEditEntity
+import com.keesedip.cartsmart.data.local.CategoryOrderEntity
+import com.keesedip.cartsmart.data.local.CustomCategoryEntity
+import com.keesedip.cartsmart.data.local.LearnedCategoryEntity
 import com.keesedip.cartsmart.data.local.ShoppingItemEntity
 import com.keesedip.cartsmart.data.local.ShoppingListEntity
 import com.keesedip.cartsmart.domain.model.DEFAULT_LIST_ICON
 import com.keesedip.cartsmart.domain.model.ItemStatus
+import com.keesedip.cartsmart.domain.model.ListCategoryConfig
 import com.keesedip.cartsmart.domain.model.ShoppingItem
 import com.keesedip.cartsmart.domain.model.ShoppingList
+import com.keesedip.cartsmart.domain.sync.LiveSyncCategoryCodec
 import com.keesedip.cartsmart.domain.sync.LiveSyncInvite
 import com.keesedip.cartsmart.domain.sync.LiveSyncInviteCodec
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +64,8 @@ data class JoinRoomResult(
  * Cloud Firestore Enterprise (`cartsmart-db`) with persistent local disk cache.
  *
  * Lists remain 100% local by default; only lists explicitly shared or joined touch Firestore.
+ * Syncs list metadata, items (including product order), and per-list category configuration
+ * (categorization mode, custom categories, edits, store-route order, and learned mappings).
  */
 class FirebaseLiveSyncManager(
     context: Context,
@@ -126,6 +134,32 @@ class FirebaseLiveSyncManager(
 
     fun currentUidOrNull(): String? = cachedUid ?: auth.currentUser?.uid
 
+    private suspend fun loadLocalCategoryConfig(listId: String): ListCategoryConfig =
+        LiveSyncCategoryCodec.sanitize(
+            ListCategoryConfig(
+                customCategories = dao.getCustomCategoriesForList(listId).map { it.toDomain() },
+                categoryEdits = dao.getCategoryEditsForList(listId).map { it.toDomain() },
+                learned = dao.getLearnedCategoriesForList(listId).associate { it.itemKey to it.categoryId },
+                order = dao.getCategoryOrderForList(listId).sortedBy { it.position }.map { it.categoryId },
+            )
+        )
+
+    private suspend fun applyRemoteCategoryConfig(listId: String, config: ListCategoryConfig) {
+        val clean = LiveSyncCategoryCodec.sanitize(config)
+        val local = loadLocalCategoryConfig(listId)
+        if (clean == local) return
+
+        dao.replaceListCategories(
+            listId = listId,
+            customCategories = clean.customCategories.map { CustomCategoryEntity.fromDomain(listId, it) },
+            categoryEdits = clean.categoryEdits.map { CategoryEditEntity.fromDomain(listId, it) },
+            learned = clean.learned.entries.map { LearnedCategoryEntity(listId, it.key, it.value) },
+            order = clean.order.mapIndexed { idx, catId ->
+                CategoryOrderEntity(listId = listId, categoryId = catId, position = idx)
+            },
+        )
+    }
+
     private fun reconcileListeners(sharedLists: List<ShoppingList>) {
         val desiredByListId = sharedLists.associateBy { it.id }
 
@@ -177,9 +211,15 @@ class FirebaseLiveSyncManager(
             }
             if (snapshot == null || !snapshot.exists()) return@addSnapshotListener
 
+            val fromServer = !snapshot.metadata.hasPendingWrites()
             val members = (snapshot.get("memberIds") as? List<*>)?.filterIsInstance<String>().orEmpty()
+            val remoteOwnerId = snapshot.getString("ownerId").orEmpty()
             val remoteName = snapshot.getString("listName")?.trim().orEmpty()
             val remoteIcon = snapshot.getString("listIcon")?.trim().orEmpty()
+            val remoteCatEnabled = snapshot.getBoolean("categorizationEnabled")
+            val remoteUseDefaults = snapshot.getBoolean("useDefaultCategories")
+            val remoteCatJson = snapshot.getString("categoryConfigJson")
+            val remoteCatUpdatedBy = snapshot.getString("categoryUpdatedBy").orEmpty()
 
             _roomStatuses.update {
                 it + (
@@ -193,13 +233,49 @@ class FirebaseLiveSyncManager(
                     )
             }
 
-            if (remoteName.isNotEmpty() || remoteIcon.isNotEmpty()) {
-                scope.launch {
-                    val local = dao.getAllLists().firstOrNull { it.id == listId } ?: return@launch
-                    val nextName = remoteName.ifEmpty { local.name }.take(40)
-                    val nextIcon = remoteIcon.ifEmpty { local.icon }.take(8)
-                    if (local.name != nextName || local.icon != nextIcon) {
-                        dao.upsertList(local.copy(name = nextName, icon = nextIcon))
+            scope.launch {
+                val local = dao.getAllLists().firstOrNull { it.id == listId } ?: return@launch
+
+                // Auto-upgrade legacy rooms created before v1.6.0 once when owner opens them
+                if (fromServer && remoteCatJson == null && remoteOwnerId == uid) {
+                    pushListCategoriesAsync(local.toDomain(), loadLocalCategoryConfig(listId))
+                    return@launch
+                }
+
+                val isExternalCategoryUpdate = fromServer && (remoteCatUpdatedBy.isEmpty() || remoteCatUpdatedBy != uid)
+                val nextName = remoteName.ifEmpty { local.name }.take(40)
+                val nextIcon = remoteIcon.ifEmpty { local.icon }.take(8)
+                val nextCatEnabled = if (isExternalCategoryUpdate && remoteCatEnabled != null) {
+                    remoteCatEnabled
+                } else {
+                    local.categorizationEnabled
+                }
+                val nextUseDefaults = if (isExternalCategoryUpdate && remoteUseDefaults != null) {
+                    remoteUseDefaults
+                } else {
+                    local.useDefaultCategories
+                }
+
+                if (
+                    local.name != nextName ||
+                    local.icon != nextIcon ||
+                    local.categorizationEnabled != nextCatEnabled ||
+                    local.useDefaultCategories != nextUseDefaults
+                ) {
+                    dao.upsertList(
+                        local.copy(
+                            name = nextName,
+                            icon = nextIcon,
+                            categorizationEnabled = nextCatEnabled,
+                            useDefaultCategories = nextUseDefaults,
+                        )
+                    )
+                }
+
+                if (isExternalCategoryUpdate && remoteCatJson != null) {
+                    val decoded = LiveSyncCategoryCodec.decode(remoteCatJson)
+                    if (decoded != null) {
+                        applyRemoteCategoryConfig(listId, decoded)
                     }
                 }
             }
@@ -247,7 +323,7 @@ class FirebaseLiveSyncManager(
                             val shouldApply = when {
                                 local == null -> true
                                 remoteUpdatedAt > local.updatedAt -> true
-                                remoteUpdatedAt == local.updatedAt && remoteUpdatedBy != uid && local != remoteEntity -> true
+                                fromServer && remoteUpdatedBy != uid && local != remoteEntity -> true
                                 else -> false
                             }
                             if (shouldApply) {
@@ -295,6 +371,7 @@ class FirebaseLiveSyncManager(
         val now = System.currentTimeMillis().coerceAtLeast(1L)
         val cleanName = list.name.trim().take(40).ifEmpty { "Einkaufsliste" }
         val cleanIcon = list.icon.trim().take(16).ifEmpty { DEFAULT_LIST_ICON }
+        val categoryConfigJson = LiveSyncCategoryCodec.encode(loadLocalCategoryConfig(list.id))
 
         val roomRef = firestore.collection(COLLECTION_ROOMS).document(invite.roomId)
         val roomPayload = mapOf(
@@ -304,6 +381,11 @@ class FirebaseLiveSyncManager(
             "memberIds" to listOf(uid),
             "listName" to cleanName,
             "listIcon" to cleanIcon,
+            "categorizationEnabled" to list.categorizationEnabled,
+            "useDefaultCategories" to list.useDefaultCategories,
+            "categoryConfigJson" to categoryConfigJson,
+            "categoryUpdatedAt" to now,
+            "categoryUpdatedBy" to uid,
             "createdAt" to now,
             "updatedAt" to now,
         )
@@ -377,6 +459,9 @@ class FirebaseLiveSyncManager(
         val listName = roomSnap.getString("listName")?.trim()?.take(40).orEmpty().ifEmpty { "Geteilte Liste" }
         val listIcon = roomSnap.getString("listIcon")?.trim()?.take(8).orEmpty().ifEmpty { DEFAULT_LIST_ICON }
         val ownerUid = roomSnap.getString("ownerId")
+        val categorizationEnabled = roomSnap.getBoolean("categorizationEnabled") ?: true
+        val useDefaultCategories = roomSnap.getBoolean("useDefaultCategories") ?: true
+        val remoteCatConfig = LiveSyncCategoryCodec.decode(roomSnap.getString("categoryConfigJson"))
 
         val newListId = "s_${invite.roomId.lowercase()}"
         val nextSort = dao.getMaxListSortOrder() + 1
@@ -387,11 +472,17 @@ class FirebaseLiveSyncManager(
                 icon = listIcon,
                 sortOrder = nextSort,
                 createdAt = now,
+                categorizationEnabled = categorizationEnabled,
+                useDefaultCategories = useDefaultCategories,
                 syncRoomId = invite.roomId,
                 syncSecret = invite.inviteSecret,
                 syncOwnerUid = ownerUid,
             )
         )
+
+        if (remoteCatConfig != null) {
+            applyRemoteCategoryConfig(newListId, remoteCatConfig)
+        }
 
         val remoteItems = roomRef.collection(SUBCOLLECTION_ITEMS).get().await()
         val entities = remoteItems.documents.mapNotNull { doc ->
@@ -425,7 +516,7 @@ class FirebaseLiveSyncManager(
         val roomId = list.syncRoomId ?: return
         val uid = runCatching { ensureSignedInUid() }.getOrNull()
 
-        // Always keep all items locally and unlink the local list immediately
+        // Always keep all items and categories locally and unlink the local list immediately
         val currentEntity = dao.getAllLists().firstOrNull { it.id == list.id }
         if (currentEntity != null) {
             dao.upsertList(
@@ -479,8 +570,37 @@ class FirebaseLiveSyncManager(
                             "updatedAt" to System.currentTimeMillis().coerceAtLeast(1L),
                         )
                     )
+                    .await()
             }.onFailure { err ->
                 Log.w(TAG, "pushListMetadataAsync failed for $roomId", err)
+            }
+        }
+    }
+
+    fun pushListCategoriesAsync(list: ShoppingList, config: ListCategoryConfig) {
+        val roomId = list.syncRoomId ?: return
+        scope.launch {
+            runCatching {
+                val uid = ensureSignedInUid()
+                val now = System.currentTimeMillis().coerceAtLeast(1L)
+                val encoded = LiveSyncCategoryCodec.encode(config)
+                firestore.collection(COLLECTION_ROOMS)
+                    .document(roomId)
+                    .update(
+                        mapOf(
+                            "listName" to list.name.trim().take(40).ifEmpty { "Einkaufsliste" },
+                            "listIcon" to list.icon.trim().take(16).ifEmpty { DEFAULT_LIST_ICON },
+                            "categorizationEnabled" to list.categorizationEnabled,
+                            "useDefaultCategories" to list.useDefaultCategories,
+                            "categoryConfigJson" to encoded,
+                            "categoryUpdatedAt" to now,
+                            "categoryUpdatedBy" to uid,
+                            "updatedAt" to now,
+                        )
+                    )
+                    .await()
+            }.onFailure { err ->
+                Log.w(TAG, "pushListCategoriesAsync failed for $roomId", err)
             }
         }
     }
@@ -494,6 +614,7 @@ class FirebaseLiveSyncManager(
                     .collection(SUBCOLLECTION_ITEMS)
                     .document(item.id)
                     .set(itemToFirestoreMap(item, uid))
+                    .await()
             }.onFailure { err ->
                 Log.w(TAG, "pushItemUpsertAsync failed for $roomId/${item.id}", err)
             }
@@ -513,7 +634,7 @@ class FirebaseLiveSyncManager(
                     chunk.forEach { item ->
                         batch.set(itemsCol.document(item.id), itemToFirestoreMap(item, uid))
                     }
-                    batch.commit()
+                    batch.commit().await()
                 }
             }.onFailure { err ->
                 Log.w(TAG, "pushItemsUpsertAsync failed for $roomId", err)
@@ -530,6 +651,7 @@ class FirebaseLiveSyncManager(
                     .collection(SUBCOLLECTION_ITEMS)
                     .document(itemId)
                     .delete()
+                    .await()
             }.onFailure { err ->
                 Log.w(TAG, "pushItemDeleteAsync failed for $roomId/$itemId", err)
             }
@@ -547,7 +669,7 @@ class FirebaseLiveSyncManager(
                 itemIds.chunked(400).forEach { chunk ->
                     val batch = firestore.batch()
                     chunk.forEach { id -> batch.delete(itemsCol.document(id)) }
-                    batch.commit()
+                    batch.commit().await()
                 }
             }.onFailure { err ->
                 Log.w(TAG, "pushItemsDeleteAsync failed for $roomId", err)

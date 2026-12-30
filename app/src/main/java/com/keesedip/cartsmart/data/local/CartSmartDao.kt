@@ -224,6 +224,25 @@ interface CartSmartDao {
     }
 
     @Transaction
+    suspend fun replaceListCategories(
+        listId: String,
+        customCategories: List<CustomCategoryEntity>,
+        categoryEdits: List<CategoryEditEntity>,
+        learned: List<LearnedCategoryEntity>,
+        order: List<CategoryOrderEntity>,
+    ) {
+        deleteCustomCategoriesByList(listId)
+        deleteCategoryEditsByList(listId)
+        clearLearnedForList(listId)
+        clearCategoryOrderForList(listId)
+
+        if (customCategories.isNotEmpty()) upsertCustomCategories(customCategories)
+        if (categoryEdits.isNotEmpty()) upsertCategoryEdits(categoryEdits)
+        if (learned.isNotEmpty()) upsertLearnedAll(learned)
+        if (order.isNotEmpty()) insertCategoryOrder(order)
+    }
+
+    @Transaction
     suspend fun replaceAllData(
         lists: List<ShoppingListEntity>,
         items: List<ShoppingItemEntity>,
