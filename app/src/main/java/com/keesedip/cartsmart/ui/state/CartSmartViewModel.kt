@@ -335,6 +335,8 @@ class CartSmartViewModel(
 
     // Multi-list management
     fun selectList(listId: String) {
+        val currentId = uiState.value.activeList.id
+        val targetList = uiState.value.lists.firstOrNull { it.list.id == listId }?.list
         viewModelScope.launch {
             settingsRepository.setActiveListId(listId)
             transient.update {
@@ -344,6 +346,9 @@ class CartSmartViewModel(
                     showQuickCategoryPicker = false,
                     showAllHistory = false,
                 )
+            }
+            if (targetList != null && targetList.id != currentId) {
+                showSnackbar("Aktive Liste: ${targetList.icon} ${targetList.name}")
             }
         }
     }
@@ -370,12 +375,16 @@ class CartSmartViewModel(
         categorizationEnabled: Boolean? = null,
         useDefaultCategories: Boolean? = null,
     ) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return
         viewModelScope.launch {
-            repository.updateList(listId, name, icon, categorizationEnabled, useDefaultCategories)
+            repository.updateList(listId, cleanName, icon, categorizationEnabled, useDefaultCategories)
+            showSnackbar("Liste „$cleanName“ gespeichert")
         }
     }
 
     fun setListCategorizationEnabled(listId: String, enabled: Boolean) {
+        val listName = uiState.value.lists.firstOrNull { it.list.id == listId }?.list?.name
         viewModelScope.launch {
             repository.setListCategorizationEnabled(listId, enabled)
             if (!enabled && uiState.value.activeList.id == listId) {
@@ -386,6 +395,10 @@ class CartSmartViewModel(
                     )
                 }
             }
+            if (listName != null) {
+                val stateLabel = if (enabled) "aktiviert" else "deaktiviert (flache Liste)"
+                showSnackbar("Kategorisierung für „$listName“ $stateLabel")
+            }
         }
     }
 
@@ -394,6 +407,7 @@ class CartSmartViewModel(
         categorizationEnabled: Boolean,
         useDefaultCategories: Boolean,
     ) {
+        val listName = uiState.value.lists.firstOrNull { it.list.id == listId }?.list?.name
         viewModelScope.launch {
             repository.setListCategorizationMode(listId, categorizationEnabled, useDefaultCategories)
             if (uiState.value.activeList.id == listId) {
@@ -403,6 +417,14 @@ class CartSmartViewModel(
                         showQuickCategoryPicker = false,
                     )
                 }
+            }
+            if (listName != null) {
+                val modeLabel = when {
+                    !categorizationEnabled -> "Ohne Kategorien (flach)"
+                    useDefaultCategories -> "Supermarkt (Standard + eigene)"
+                    else -> "Nur eigene Kategorien"
+                }
+                showSnackbar("„$listName“: $modeLabel")
             }
         }
     }
@@ -422,12 +444,15 @@ class CartSmartViewModel(
     }
 
     fun deleteList(listId: String) {
+        val targetName = uiState.value.lists.firstOrNull { it.list.id == listId }?.list?.name
         viewModelScope.launch {
             val fallbackId = repository.deleteList(listId)
             if (fallbackId != null && uiState.value.activeList.id == listId) {
                 settingsRepository.setActiveListId(fallbackId)
             }
-            showSnackbar("Liste gelöscht")
+            showSnackbar(
+                if (targetName != null) "Liste „$targetName“ gelöscht" else "Liste gelöscht"
+            )
         }
     }
 
@@ -465,13 +490,41 @@ class CartSmartViewModel(
         }
     }
 
+    private fun expandCategoryIfCollapsed(categoryId: String) {
+        transient.update { state ->
+            if (categoryId in state.collapsedCategories) {
+                state.copy(collapsedCategories = state.collapsedCategories - categoryId)
+            } else {
+                state
+            }
+        }
+    }
+
     fun submitNewItem(explicitText: String? = null) {
         val current = transient.value
         val text = (explicitText ?: current.queryText).trim()
         if (text.isEmpty()) return
 
-        val activeListId = uiState.value.activeList.id
+        val snapshotState = uiState.value
+        val activeList = snapshotState.activeList
+        val activeListId = activeList.id
         val overrideCat = if (explicitText == null) current.pendingCategoryOverride else null
+        val orderedIds = snapshotState.orderedCategories.map { it.id }
+        val resolvedCatId = if (activeList.categorizationEnabled) {
+            overrideCat?.takeIf { it in orderedIds } ?: ItemClassifier.resolveCategory(
+                summary = text,
+                learned = snapshotState.learned,
+                orderedCategories = orderedIds,
+                useDefaultCategories = activeList.useDefaultCategories,
+                customCategories = snapshotState.customCategoriesByList[activeListId].orEmpty(),
+            )
+        } else {
+            null
+        }
+        val resolvedCatInfo = resolvedCatId?.let { id ->
+            snapshotState.orderedCategories.firstOrNull { it.id == id }
+        }
+
         transient.update {
             it.copy(
                 queryText = "",
@@ -482,15 +535,37 @@ class CartSmartViewModel(
 
         viewModelScope.launch {
             when (val outcome = repository.addOrUpdateItem(activeListId, text, overrideCat)) {
+                is AddItemOutcome.Added -> {
+                    resolvedCatId?.let(::expandCategoryIfCollapsed)
+                    flashItem(outcome.itemId)
+                    val msg = if (resolvedCatInfo != null) {
+                        "„$text“ in ${resolvedCatInfo.icon} ${resolvedCatInfo.name} hinzugefügt"
+                    } else {
+                        "„$text“ hinzugefügt"
+                    }
+                    showSnackbar(msg)
+                }
+                is AddItemOutcome.Reactivated -> {
+                    resolvedCatId?.let(::expandCategoryIfCollapsed)
+                    flashItem(outcome.itemId)
+                    val msg = if (resolvedCatInfo != null) {
+                        "„$text“ wieder in ${resolvedCatInfo.icon} ${resolvedCatInfo.name}"
+                    } else {
+                        "„$text“ wieder hinzugefügt"
+                    }
+                    showSnackbar(msg)
+                }
                 is AddItemOutcome.UpdatedExisting -> {
+                    resolvedCatId?.let(::expandCategoryIfCollapsed)
                     flashItem(outcome.itemId)
                     showSnackbar("Aktualisiert: ${outcome.summary}")
                 }
                 is AddItemOutcome.AlreadyOpen -> {
+                    resolvedCatId?.let(::expandCategoryIfCollapsed)
                     flashItem(outcome.itemId)
                     showSnackbar("„${outcome.summary}“ steht bereits auf der Liste")
                 }
-                is AddItemOutcome.Added, is AddItemOutcome.Reactivated, null -> Unit
+                null -> Unit
             }
         }
     }
@@ -517,7 +592,7 @@ class CartSmartViewModel(
     private fun flashItem(itemId: String) {
         transient.update { it.copy(highlightedItemId = itemId) }
         viewModelScope.launch {
-            delay(1_100)
+            delay(1_400)
             transient.update {
                 if (it.highlightedItemId == itemId) it.copy(highlightedItemId = null) else it
             }
@@ -556,12 +631,18 @@ class CartSmartViewModel(
     }
 
     fun undoCheckout(itemIds: List<String>) {
-        viewModelScope.launch { repository.undoCheckout(itemIds) }
+        viewModelScope.launch {
+            repository.undoCheckout(itemIds)
+            showSnackbar("Abhaken rückgängig gemacht")
+        }
     }
 
     fun clearCart() {
         val listId = uiState.value.activeList.id
-        viewModelScope.launch { repository.clearCart(listId) }
+        viewModelScope.launch {
+            repository.clearCart(listId)
+            showSnackbar("Einkaufswagen geleert")
+        }
     }
 
     fun openEditItem(itemId: String) {
@@ -580,15 +661,34 @@ class CartSmartViewModel(
         targetListId: String? = null,
         resetLearned: Boolean = false,
     ) {
+        val currentState = uiState.value
+        val previousItem = currentState.editingItem
+        val cleanName = newSummary.trim()
+        val movedToOtherList = !targetListId.isNullOrBlank() && previousItem != null && targetListId != previousItem.listId
+        val targetList = targetListId?.let { id -> currentState.lists.firstOrNull { it.list.id == id }?.list }
+
         closeEditItem()
         viewModelScope.launch {
             repository.updateItem(itemId, newSummary, newNote, selectedCategoryId, targetListId, resetLearned)
+            if (movedToOtherList && targetList != null) {
+                showSnackbar("„$cleanName“ nach ${targetList.icon} „${targetList.name}“ verschoben")
+            } else {
+                expandCategoryIfCollapsed(selectedCategoryId)
+                flashItem(itemId)
+                showSnackbar("„$cleanName“ gespeichert")
+            }
         }
     }
 
     fun deleteItem(itemId: String) {
+        val itemName = uiState.value.editingItem?.takeIf { it.id == itemId }?.summary
         closeEditItem()
-        viewModelScope.launch { repository.deleteItem(itemId) }
+        viewModelScope.launch {
+            repository.deleteItem(itemId)
+            showSnackbar(
+                if (!itemName.isNullOrBlank()) "„$itemName“ gelöscht" else "Artikel gelöscht"
+            )
+        }
     }
 
     fun removeFromHistory(item: ShoppingItem) {
@@ -609,6 +709,7 @@ class CartSmartViewModel(
     fun reorderItemsInCategory(orderedItemIds: List<String>) {
         viewModelScope.launch {
             repository.reorderItemsInCategory(orderedItemIds)
+            showSnackbar("Reihenfolge gespeichert")
         }
     }
 
@@ -635,44 +736,73 @@ class CartSmartViewModel(
         if (idx < 0 || target !in currentOrder.indices) return
         val moved = currentOrder.removeAt(idx)
         currentOrder.add(target, moved)
-        viewModelScope.launch { repository.saveCategoryOrder(listId, currentOrder) }
+        viewModelScope.launch {
+            repository.saveCategoryOrder(listId, currentOrder)
+            showSnackbar("Reihenfolge gespeichert")
+        }
     }
 
     fun saveCategoryOrder(orderedIds: List<String>) {
+        val currentIds = uiState.value.orderedCategories.map { it.id }
         val listId = uiState.value.activeList.id
-        viewModelScope.launch { repository.saveCategoryOrder(listId, orderedIds) }
+        viewModelScope.launch {
+            repository.saveCategoryOrder(listId, orderedIds)
+            if (orderedIds != currentIds) {
+                showSnackbar("Kategorien-Reihenfolge gespeichert")
+            }
+        }
     }
 
     fun saveCategory(editingId: String?, name: String, icon: String, colorHex: String) {
         val listId = uiState.value.activeList.id
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return
         viewModelScope.launch {
             if (editingId == null) {
-                repository.addCustomCategory(listId, name, icon, colorHex)
+                repository.addCustomCategory(listId, cleanName, icon, colorHex)
+                showSnackbar("Kategorie „$cleanName“ angelegt")
             } else {
-                repository.editCategory(listId, editingId, name, icon, colorHex)
+                repository.editCategory(listId, editingId, cleanName, icon, colorHex)
+                showSnackbar("Kategorie „$cleanName“ gespeichert")
             }
         }
     }
 
     fun resetBuiltinCategory(categoryId: String) {
         val listId = uiState.value.activeList.id
-        viewModelScope.launch { repository.resetBuiltinCategory(listId, categoryId) }
+        val catName = uiState.value.orderedCategories.firstOrNull { it.id == categoryId }?.name ?: categoryId
+        viewModelScope.launch {
+            repository.resetBuiltinCategory(listId, categoryId)
+            showSnackbar("Standard für „$catName“ wiederhergestellt")
+        }
     }
 
     fun removeCategory(categoryId: String) {
         val listId = uiState.value.activeList.id
-        viewModelScope.launch { repository.removeCategory(listId, categoryId) }
+        val catName = uiState.value.orderedCategories.firstOrNull { it.id == categoryId }?.name ?: categoryId
+        viewModelScope.launch {
+            repository.removeCategory(listId, categoryId)
+            showSnackbar("Kategorie „$catName“ entfernt")
+        }
     }
 
     fun restoreCategory(categoryId: String) {
         val listId = uiState.value.activeList.id
-        viewModelScope.launch { repository.restoreCategory(listId, categoryId) }
+        val catName = uiState.value.hiddenCategories.firstOrNull { it.id == categoryId }?.name ?: categoryId
+        viewModelScope.launch {
+            repository.restoreCategory(listId, categoryId)
+            showSnackbar("Kategorie „$catName“ wiederhergestellt")
+        }
     }
 
     // Learned overrides management (per active list)
     fun removeLearnedKey(itemKey: String) {
         val listId = uiState.value.activeList.id
-        viewModelScope.launch { repository.removeLearnedKey(listId, itemKey) }
+        val label = itemKey.replaceFirstChar { it.uppercase() }
+        viewModelScope.launch {
+            repository.removeLearnedKey(listId, itemKey)
+            showSnackbar("Zuordnung für „$label“ entfernt")
+        }
     }
 
     fun clearAllLearned() {

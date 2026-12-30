@@ -77,6 +77,8 @@ fun LiveSyncDialog(
     var selectedTab by remember { mutableIntStateOf(0) }
     var joinInput by remember { mutableStateOf("") }
     var confirmStop by remember { mutableStateOf(false) }
+    var codeCopiedFeedback by remember { mutableStateOf(false) }
+    var emptyClipboardHint by remember { mutableStateOf(false) }
 
     val parsedJoin = remember(joinInput) { LiveSyncInviteCodec.parse(joinInput) }
     val currentInvite = remember(activeList.syncRoomId, activeList.syncSecret) {
@@ -113,7 +115,10 @@ fun LiveSyncDialog(
                     tabs.forEachIndexed { idx, label ->
                         SegmentedButton(
                             selected = selectedTab == idx,
-                            onClick = { selectedTab = idx },
+                            onClick = {
+                                selectedTab = idx
+                                emptyClipboardHint = false
+                            },
                             shape = SegmentedButtonDefaults.itemShape(idx, tabs.size),
                         ) {
                             Text(label)
@@ -191,17 +196,27 @@ fun LiveSyncDialog(
                                 IconButton(
                                     onClick = {
                                         clipboard.setText(AnnotatedString(currentInvite.code))
+                                        codeCopiedFeedback = true
                                         onCopyCodeSuccess()
                                     },
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.ContentCopy,
                                         contentDescription = "Code kopieren",
-                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        tint = if (codeCopiedFeedback) BrandEmerald else MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }
+                        }
+
+                        if (codeCopiedFeedback) {
+                            Text(
+                                text = "✓ Einladungscode in Zwischenablage kopiert",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BrandEmerald,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
 
                         Button(
@@ -279,7 +294,10 @@ fun LiveSyncDialog(
 
                     OutlinedTextField(
                         value = joinInput,
-                        onValueChange = { joinInput = it },
+                        onValueChange = {
+                            joinInput = it
+                            emptyClipboardHint = false
+                        },
                         placeholder = { Text("CS-… oder gesamte Einladung") },
                         minLines = 2,
                         maxLines = 4,
@@ -290,7 +308,12 @@ fun LiveSyncDialog(
                     OutlinedButton(
                         onClick = {
                             val pasted = clipboard.getText()?.text.orEmpty()
-                            if (pasted.isNotBlank()) joinInput = pasted
+                            if (pasted.isNotBlank()) {
+                                joinInput = pasted
+                                emptyClipboardHint = false
+                            } else {
+                                emptyClipboardHint = true
+                            }
                         },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
@@ -298,6 +321,14 @@ fun LiveSyncDialog(
                         Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Aus Zwischenablage einfügen")
+                    }
+
+                    if (emptyClipboardHint) {
+                        Text(
+                            text = "Die Zwischenablage enthält aktuell keinen Text.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
 
                     if (joinInput.isNotBlank()) {

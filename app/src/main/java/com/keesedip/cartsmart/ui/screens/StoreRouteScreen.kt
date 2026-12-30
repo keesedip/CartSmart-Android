@@ -21,8 +21,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
@@ -57,17 +60,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -86,6 +95,7 @@ import com.keesedip.cartsmart.ui.theme.ProductIconTile
 import com.keesedip.cartsmart.ui.theme.instantReorderColumn
 import com.keesedip.cartsmart.ui.theme.parseHexColor
 import com.keesedip.cartsmart.ui.theme.rememberInstantReorderState
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -97,6 +107,11 @@ fun StoreRouteScreen(
 ) {
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val nameFocusRequester = remember { FocusRequester() }
     val activeList = state.activeList
     var editingCategory by remember { mutableStateOf<CategoryInfo?>(null) }
     var nameInput by remember { mutableStateOf("") }
@@ -118,6 +133,9 @@ fun StoreRouteScreen(
         selectedColor = DefaultCategories.COLOR_PALETTE.first()
         validationError = null
         pendingDelete = null
+        focusManager.clearFocus()
+        keyboardController?.hide()
+        listState.scrollToItem(0)
     }
 
     LaunchedEffect(activeList.id, state.orderedCategories, reorderState.draggingId) {
@@ -132,6 +150,8 @@ fun StoreRouteScreen(
         iconInput = "🏷️"
         selectedColor = DefaultCategories.COLOR_PALETTE.first()
         validationError = null
+        focusManager.clearFocus()
+        keyboardController?.hide()
     }
 
     fun startEdit(cat: CategoryInfo) {
@@ -140,6 +160,11 @@ fun StoreRouteScreen(
         iconInput = cat.icon
         selectedColor = cat.colorHex
         validationError = null
+        scope.launch {
+            listState.animateScrollToItem(1)
+            runCatching { nameFocusRequester.requestFocus() }
+            keyboardController?.show()
+        }
     }
 
     fun submitCategory() {
@@ -234,7 +259,16 @@ fun StoreRouteScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück zur Liste")
+                    }
+                },
+                actions = {
+                    TextButton(onClick = onBack) {
+                        Text(
+                            text = "Fertig",
+                            fontWeight = FontWeight.Bold,
+                            color = BrandEmerald,
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -245,6 +279,7 @@ fun StoreRouteScreen(
             )
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .navigationBarsPadding(),
@@ -361,24 +396,54 @@ fun StoreRouteScreen(
                 } else {
                     // Create / Edit Category Bento Glass Card
                     item(key = "cat_form") {
+                        val isEditMode = editingCategory != null
                         LiquidGlassCard(
                             shape = RoundedCornerShape(24.dp),
                             accentTint = parseHexColor(selectedColor),
-                            modifier = Modifier.fillMaxWidth(),
+                            elevated = isEditMode,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (isEditMode) {
+                                        Modifier.border(
+                                            width = 1.5.dp,
+                                            color = BrandEmerald,
+                                            shape = RoundedCornerShape(24.dp),
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
                         ) {
                             Column(
                                 modifier = Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Text(
-                                    text = if (editingCategory == null) {
-                                        "Neue Kategorie für „${activeList.name}“"
-                                    } else {
-                                        "Kategorie bearbeiten"
-                                    },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = editingCategory?.let {
+                                            "Bearbeite: ${it.icon} ${it.name}"
+                                        } ?: "Neue Kategorie für „${activeList.name}“",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isEditMode) BrandEmerald else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (isEditMode) {
+                                        TextButton(
+                                            onClick = ::resetForm,
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        ) {
+                                            Text("Abbrechen")
+                                        }
+                                    }
+                                }
 
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -399,9 +464,13 @@ fun StoreRouteScreen(
                                                 validationError = null
                                             }
                                         },
-                                        modifier = Modifier.weight(1f),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .focusRequester(nameFocusRequester),
                                         singleLine = true,
                                         shape = RoundedCornerShape(14.dp),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                        keyboardActions = KeyboardActions(onDone = { submitCategory() }),
                                         placeholder = {
                                             Text(
                                                 if (activeList.useDefaultCategories) {
@@ -414,6 +483,7 @@ fun StoreRouteScreen(
                                     )
                                     Button(
                                         onClick = ::submitCategory,
+                                        enabled = nameInput.isNotBlank(),
                                         shape = RoundedCornerShape(14.dp),
                                         contentPadding = PaddingValues(0.dp),
                                         colors = ButtonDefaults.buttonColors(
@@ -601,6 +671,7 @@ fun StoreRouteScreen(
                             localCategories.forEachIndexed { index, cat ->
                                 key(cat.id) {
                                     val isDragging = reorderState.draggingId == cat.id
+                                    val isBeingEdited = editingCategory?.id == cat.id
                                     val catColor = parseHexColor(cat.colorHex)
                                     val dragScale by animateFloatAsState(
                                         targetValue = if (isDragging) 1.02f else 1f,
@@ -625,9 +696,21 @@ fun StoreRouteScreen(
                                         LiquidGlassCard(
                                             shape = RoundedCornerShape(18.dp),
                                             accentTint = catColor,
-                                            elevated = isDragging,
+                                            elevated = isDragging || isBeingEdited,
                                             shadowElevation = if (isDragging) 14.dp else 2.dp,
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .then(
+                                                    if (isBeingEdited) {
+                                                        Modifier.border(
+                                                            width = 1.5.dp,
+                                                            color = BrandEmerald,
+                                                            shape = RoundedCornerShape(18.dp),
+                                                        )
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                ),
                                         ) {
                                             Row(
                                                 modifier = Modifier

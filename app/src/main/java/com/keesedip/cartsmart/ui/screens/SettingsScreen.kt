@@ -82,10 +82,28 @@ fun SettingsScreen(
     LiquidGlassBackground(modifier = modifier) {
         Column(modifier = Modifier.fillMaxSize()) {
             TopAppBar(
-                title = { Text("Optionen & Offline-Sync", fontWeight = FontWeight.ExtraBold) },
+                title = {
+                    Column {
+                        Text("Optionen & Offline-Sync", fontWeight = FontWeight.ExtraBold)
+                        Text(
+                            text = "Aktive Liste: ${state.activeList.icon} ${state.activeList.name}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück zur Liste")
+                    }
+                },
+                actions = {
+                    TextButton(onClick = onBack) {
+                        Text(
+                            text = "Fertig",
+                            fontWeight = FontWeight.Bold,
+                            color = BrandEmerald,
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
