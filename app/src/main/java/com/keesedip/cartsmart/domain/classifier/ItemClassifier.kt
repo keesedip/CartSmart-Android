@@ -1,5 +1,6 @@
 package com.keesedip.cartsmart.domain.classifier
 
+import com.keesedip.cartsmart.domain.model.CustomCategory
 import com.keesedip.cartsmart.domain.model.FALLBACK_CATEGORY
 import com.keesedip.cartsmart.domain.model.ParsedItem
 import java.util.Locale
@@ -87,24 +88,71 @@ object ItemClassifier {
         return best
     }
 
+    fun guessCustomCategory(
+        input: String,
+        customCategories: List<CustomCategory>,
+    ): String? {
+        val name = input.lowercase(Locale.GERMAN).trim()
+        if (name.isEmpty() || customCategories.isEmpty()) return null
+
+        val words = name.split(WORD_SPLIT_REGEX).filter { it.isNotEmpty() }
+        var bestId: String? = null
+        var bestScore = 0
+
+        for (cat in customCategories) {
+            val tokens = cat.name
+                .lowercase(Locale.GERMAN)
+                .split(WORD_SPLIT_REGEX)
+                .filter { it.length >= 3 }
+            for (token in tokens) {
+                val rank = when {
+                    words.contains(token) -> 3
+                    words.any { word ->
+                        GERMAN_SUFFIXES.any { suffix -> word.endsWith(token + suffix) }
+                    } -> 2
+                    name.contains(token) -> 1
+                    else -> 0
+                }
+                val score = if (rank > 0) rank * 100 + token.length else 0
+                if (score > bestScore) {
+                    bestId = cat.id
+                    bestScore = score
+                }
+            }
+        }
+        return bestId
+    }
+
     fun resolveCategory(
         summary: String,
         learned: Map<String, String>,
         orderedCategories: List<String>,
+        useDefaultCategories: Boolean = true,
+        customCategories: List<CustomCategory> = emptyList(),
     ): String {
         val key = normalizeKey(summary)
         val own = learned[key]
         if (own != null && own in orderedCategories) return own
-        val guessed = guessCategory(key)
-        return if (guessed in orderedCategories) guessed else FALLBACK_CATEGORY
+        if (useDefaultCategories) {
+            val guessed = guessCategory(key)
+            if (guessed != FALLBACK_CATEGORY && guessed in orderedCategories) return guessed
+        }
+        val customMatch = guessCustomCategory(key, customCategories)
+        if (customMatch != null && customMatch in orderedCategories) return customMatch
+        return FALLBACK_CATEGORY
     }
 
     fun computeOrderedCategories(
         customIds: List<String>,
         hiddenIds: Set<String>,
         savedOrder: List<String>,
+        useDefaultCategories: Boolean = true,
     ): List<String> {
-        val builtins = DefaultCategories.ALL.map { it.id }.filter { it != FALLBACK_CATEGORY }
+        val builtins = if (useDefaultCategories) {
+            DefaultCategories.ALL.map { it.id }.filter { it != FALLBACK_CATEGORY }
+        } else {
+            emptyList()
+        }
         val allVisible = (builtins + customIds + FALLBACK_CATEGORY)
             .distinct()
             .filter { it == FALLBACK_CATEGORY || it !in hiddenIds }

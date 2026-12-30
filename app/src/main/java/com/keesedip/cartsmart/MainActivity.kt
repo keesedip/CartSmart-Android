@@ -13,10 +13,21 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -30,6 +41,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -135,6 +148,8 @@ private fun CartSmartRoot(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var importMergeMode by remember { mutableStateOf(true) }
 
     val voiceInputLauncher = rememberLauncherForActivityResult(
@@ -182,8 +197,15 @@ private fun CartSmartRoot(
         }
     }
 
+    // Clear stale input focus & keyboard whenever switching screens
+    LaunchedEffect(state.destination) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+
     LaunchedEffect(state.snackbarEvent?.id) {
         val event = state.snackbarEvent ?: return@LaunchedEffect
+        snackbarHostState.currentSnackbarData?.dismiss()
         val result = snackbarHostState.showSnackbar(
             message = event.message,
             actionLabel = event.actionLabel,
@@ -200,6 +222,8 @@ private fun CartSmartRoot(
     }
 
     BackHandler(enabled = state.destination != AppDestination.LIST) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
         viewModel.navigateTo(AppDestination.LIST)
     }
 
@@ -238,65 +262,104 @@ private fun CartSmartRoot(
             snackbarHost = {
                 SnackbarHost(
                     hostState = snackbarHostState,
-                    modifier = Modifier.padding(
-                        bottom = if (state.destination == AppDestination.LIST) 88.dp else 12.dp,
-                    ),
-                )
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(
+                            start = 12.dp,
+                            end = 12.dp,
+                            bottom = if (state.destination == AppDestination.LIST) 88.dp else 12.dp,
+                        ),
+                ) { data ->
+                    Snackbar(
+                        snackbarData = data,
+                        shape = RoundedCornerShape(16.dp),
+                        containerColor = if (isDark) Color(0xFF1D2E38) else Color(0xFF152921),
+                        contentColor = Color(0xFFF3F8F5),
+                        actionColor = Color(0xFF4ADE99),
+                    )
+                }
             },
         ) { _ ->
-            when (state.destination) {
-                AppDestination.LIST -> ShoppingListScreen(
-                    state = state,
-                    viewModel = viewModel,
-                    onShareText = onShareText,
-                    onStartVoiceInput = {
-                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                            putExtra(
-                                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
-                            )
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "de-DE")
-                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Artikel sprechen, z. B. 2 Liter Milch")
+            AnimatedContent(
+                targetState = state.destination,
+                transitionSpec = {
+                    val enteringSubscreen = initialState == AppDestination.LIST && targetState != AppDestination.LIST
+                    val returningToList = initialState != AppDestination.LIST && targetState == AppDestination.LIST
+                    when {
+                        enteringSubscreen -> {
+                            (slideInHorizontally(animationSpec = tween(230)) { it / 4 } +
+                                fadeIn(animationSpec = tween(200))) togetherWith
+                                (slideOutHorizontally(animationSpec = tween(200)) { -it / 8 } +
+                                    fadeOut(animationSpec = tween(160)))
                         }
-                        try {
-                            voiceInputLauncher.launch(intent)
-                        } catch (_: ActivityNotFoundException) {
-                            viewModel.showSnackbar("Spracheingabe auf diesem Gerät nicht verfügbar")
+                        returningToList -> {
+                            (slideInHorizontally(animationSpec = tween(230)) { -it / 4 } +
+                                fadeIn(animationSpec = tween(200))) togetherWith
+                                (slideOutHorizontally(animationSpec = tween(200)) { it / 5 } +
+                                    fadeOut(animationSpec = tween(160)))
                         }
-                    },
-                )
-                AppDestination.STORE_ROUTE -> StoreRouteScreen(
-                    state = state,
-                    viewModel = viewModel,
-                    onBack = { viewModel.navigateTo(AppDestination.LIST) },
-                )
-                AppDestination.SETTINGS -> SettingsScreen(
-                    state = state,
-                    viewModel = viewModel,
-                    onBack = { viewModel.navigateTo(AppDestination.LIST) },
-                    onSharePlainText = {
-                        onShareText(viewModel.formatActiveListAsPlainText())
-                    },
-                    onShareBackup = {
-                        scope.launch {
-                            runCatching { onShareJson(viewModel.exportBackupJson()) }
-                                .onFailure { err ->
-                                    viewModel.showSnackbar("Teilen fehlgeschlagen: ${err.message}")
-                                }
+                        else -> {
+                            fadeIn(animationSpec = tween(200)) togetherWith fadeOut(animationSpec = tween(160))
                         }
-                    },
-                    onSaveBackupFile = {
-                        createBackupLauncher.launch("cartsmart-backup.json")
-                    },
-                    onImportMerge = {
-                        importMergeMode = true
-                        openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                    },
-                    onImportReplace = {
-                        importMergeMode = false
-                        openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                    },
-                )
+                    }
+                },
+                label = "destination_transition",
+            ) { destination ->
+                when (destination) {
+                    AppDestination.LIST -> ShoppingListScreen(
+                        state = state,
+                        viewModel = viewModel,
+                        onShareText = onShareText,
+                        onStartVoiceInput = {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(
+                                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+                                )
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "de-DE")
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Artikel sprechen, z. B. 2 Liter Milch")
+                            }
+                            try {
+                                voiceInputLauncher.launch(intent)
+                            } catch (_: ActivityNotFoundException) {
+                                viewModel.showSnackbar("Spracheingabe auf diesem Gerät nicht verfügbar")
+                            }
+                        },
+                    )
+                    AppDestination.STORE_ROUTE -> StoreRouteScreen(
+                        state = state,
+                        viewModel = viewModel,
+                        onBack = { viewModel.navigateTo(AppDestination.LIST) },
+                    )
+                    AppDestination.SETTINGS -> SettingsScreen(
+                        state = state,
+                        viewModel = viewModel,
+                        onBack = { viewModel.navigateTo(AppDestination.LIST) },
+                        onSharePlainText = {
+                            onShareText(viewModel.formatActiveListAsPlainText())
+                        },
+                        onShareBackup = {
+                            scope.launch {
+                                runCatching { onShareJson(viewModel.exportBackupJson()) }
+                                    .onFailure { err ->
+                                        viewModel.showSnackbar("Teilen fehlgeschlagen: ${err.message}")
+                                    }
+                            }
+                        },
+                        onSaveBackupFile = {
+                            createBackupLauncher.launch("cartsmart-backup.json")
+                        },
+                        onImportMerge = {
+                            importMergeMode = true
+                            openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        },
+                        onImportReplace = {
+                            importMergeMode = false
+                            openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        },
+                    )
+                }
             }
         }
     }

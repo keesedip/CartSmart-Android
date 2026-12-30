@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.GroupAdd
@@ -65,6 +67,9 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -77,6 +82,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,13 +92,17 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import kotlinx.coroutines.launch
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
@@ -103,6 +113,7 @@ import androidx.compose.ui.zIndex
 import com.keesedip.cartsmart.domain.classifier.ItemClassifier
 import com.keesedip.cartsmart.domain.classifier.ProductIconResolver
 import com.keesedip.cartsmart.domain.model.CategoryInfo
+import com.keesedip.cartsmart.domain.model.CustomCategory
 import com.keesedip.cartsmart.domain.model.FALLBACK_CATEGORY
 import com.keesedip.cartsmart.domain.model.ShoppingItem
 import com.keesedip.cartsmart.domain.model.ShoppingList
@@ -143,10 +154,40 @@ fun ShoppingListScreen(
     val compact = state.settings.compactMode
     val isDark = LocalIsDarkTheme.current
     val haptics = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val inputFocusRequester = remember { FocusRequester() }
+    val listState = rememberLazyListState()
+    var isInputFocused by remember { mutableStateOf(false) }
     var showListsDialog by remember { mutableStateOf(false) }
     var showLiveSyncDialog by remember { mutableStateOf(false) }
     var isAnyItemDragging by remember { mutableStateOf(false) }
+
+    fun focusComposer() {
+        inputFocusRequester.requestFocus()
+        keyboardController?.show()
+    }
+
+    fun dismissComposerFocus() {
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
+
+    // Reset scroll to top cleanly when switching lists
+    LaunchedEffect(state.activeList.id) {
+        listState.scrollToItem(0)
+    }
+
+    // Auto-scroll to the category card containing a newly added, updated, or edited item
+    LaunchedEffect(state.highlightedItemId, state.groups) {
+        val targetId = state.highlightedItemId ?: return@LaunchedEffect
+        val groupIdx = state.groups.indexOfFirst { group ->
+            group.items.any { it.id == targetId }
+        }
+        if (groupIdx >= 0) {
+            listState.animateScrollToItem(groupIdx)
+        }
+    }
 
     LiquidGlassBackground(modifier = modifier) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -171,7 +212,10 @@ fun ShoppingListScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(14.dp))
-                                .clickable { showListsDialog = true }
+                                .clickable {
+                                    dismissComposerFocus()
+                                    showListsDialog = true
+                                }
                                 .padding(end = 6.dp, top = 2.dp, bottom = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -210,7 +254,10 @@ fun ShoppingListScreen(
                                 else -> BrandEmerald
                             }
                             LiquidGlassPill(
-                                onClick = { showLiveSyncDialog = true },
+                                onClick = {
+                                    dismissComposerFocus()
+                                    showLiveSyncDialog = true
+                                },
                                 accentTint = if (isShared) BrandEmerald else null,
                             ) {
                                 Row(
@@ -293,11 +340,27 @@ fun ShoppingListScreen(
 
                     Spacer(Modifier.height(12.dp))
 
-                    // Floating Liquid Glass Search, Voice & Quick-Add Capsule
+                    // Floating Liquid Glass Search, Voice & Quick-Add Capsule with clear focus glow
+                    val capsuleFocusBorder by animateColorAsState(
+                        targetValue = if (isInputFocused) BrandEmerald else Color.Transparent,
+                        label = "capsule_focus_border",
+                    )
+                    val searchIconTint by animateColorAsState(
+                        targetValue = if (isInputFocused) BrandEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                        label = "search_icon_tint",
+                    )
                     LiquidGlassCard(
                         shape = RoundedCornerShape(99.dp),
-                        shadowElevation = if (isDark) 2.dp else 6.dp,
-                        modifier = Modifier.fillMaxWidth(),
+                        accentTint = if (isInputFocused) BrandEmerald else null,
+                        elevated = isInputFocused,
+                        shadowElevation = if (isInputFocused) 10.dp else if (isDark) 2.dp else 6.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                width = if (isInputFocused) 1.5.dp else 0.dp,
+                                color = capsuleFocusBorder,
+                                shape = RoundedCornerShape(99.dp),
+                            ),
                     ) {
                         Row(
                             modifier = Modifier
@@ -308,7 +371,7 @@ fun ShoppingListScreen(
                             Icon(
                                 imageVector = Icons.Default.Search,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = searchIconTint,
                                 modifier = Modifier.size(20.dp),
                             )
                             Spacer(Modifier.width(10.dp))
@@ -334,17 +397,29 @@ fun ShoppingListScreen(
                                     ),
                                     cursorBrush = SolidColor(BrandEmerald),
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                    keyboardActions = KeyboardActions(onDone = { viewModel.submitNewItem() }),
+                                    keyboardActions = KeyboardActions(
+                                        onDone = {
+                                            if (state.queryText.isNotBlank()) {
+                                                viewModel.submitNewItem()
+                                            } else {
+                                                dismissComposerFocus()
+                                            }
+                                        },
+                                    ),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .focusRequester(inputFocusRequester),
+                                        .focusRequester(inputFocusRequester)
+                                        .onFocusChanged { isInputFocused = it.isFocused },
                                 )
                             }
 
                             if (state.queryText.isEmpty()) {
                                 // Voice input button (native equivalent to HA Assist)
                                 IconButton(
-                                    onClick = onStartVoiceInput,
+                                    onClick = {
+                                        dismissComposerFocus()
+                                        onStartVoiceInput()
+                                    },
                                     modifier = Modifier.size(36.dp),
                                 ) {
                                     Icon(
@@ -395,7 +470,13 @@ fun ShoppingListScreen(
                                     .background(
                                         Brush.linearGradient(listOf(BrandEmerald, BrandEmeraldDeep))
                                     )
-                                    .clickable { viewModel.submitNewItem() },
+                                    .clickable {
+                                        if (state.queryText.isBlank()) {
+                                            focusComposer()
+                                        } else {
+                                            viewModel.submitNewItem()
+                                        }
+                                    },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
@@ -464,7 +545,10 @@ fun ShoppingListScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable { viewModel.submitNewItem(suggestion.item.summary) }
+                                            .clickable {
+                                                viewModel.submitNewItem(suggestion.item.summary)
+                                                dismissComposerFocus()
+                                            }
                                             .padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
@@ -492,6 +576,7 @@ fun ShoppingListScreen(
 
                 // Bento Category Modules & History
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
@@ -509,7 +594,8 @@ fun ShoppingListScreen(
                             LiquidGlassCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 12.dp),
+                                    .padding(top = 12.dp)
+                                    .clickable { focusComposer() },
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -526,7 +612,7 @@ fun ShoppingListScreen(
                                     )
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        text = "Füge oben einen Artikel per Text oder Mikrofon hinzu.",
+                                        text = "Tippe hier oder oben, um einen Artikel hinzuzufügen.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -544,9 +630,18 @@ fun ShoppingListScreen(
                                 tapRowToCheck = state.settings.tapRowToCheck,
                                 showCategoryHeader = state.activeList.categorizationEnabled,
                                 highlightedItemId = state.highlightedItemId,
-                                onToggleCollapsed = { viewModel.toggleGroupCollapsed(group.category.id) },
-                                onToggleCart = viewModel::toggleCart,
-                                onEditItem = viewModel::openEditItem,
+                                onToggleCollapsed = {
+                                    dismissComposerFocus()
+                                    viewModel.toggleGroupCollapsed(group.category.id)
+                                },
+                                onToggleCart = { id ->
+                                    dismissComposerFocus()
+                                    viewModel.toggleCart(id)
+                                },
+                                onEditItem = { id ->
+                                    dismissComposerFocus()
+                                    viewModel.openEditItem(id)
+                                },
                                 onReorderItems = viewModel::reorderItemsInCategory,
                                 onDraggingChanged = { isAnyItemDragging = it },
                             )
@@ -664,10 +759,19 @@ fun ShoppingListScreen(
             LiquidBottomThumbDock(
                 inCartCount = state.inCartCount,
                 openCount = state.openCount,
-                onOpenStoreRoute = { viewModel.navigateTo(AppDestination.STORE_ROUTE) },
-                onCheckout = viewModel::checkoutInCart,
-                onFocusAdd = { inputFocusRequester.requestFocus() },
-                onOpenSettings = { viewModel.navigateTo(AppDestination.SETTINGS) },
+                onOpenStoreRoute = {
+                    dismissComposerFocus()
+                    viewModel.navigateTo(AppDestination.STORE_ROUTE)
+                },
+                onCheckout = {
+                    dismissComposerFocus()
+                    viewModel.checkoutInCart()
+                },
+                onFocusAdd = ::focusComposer,
+                onOpenSettings = {
+                    dismissComposerFocus()
+                    viewModel.navigateTo(AppDestination.SETTINGS)
+                },
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
@@ -683,12 +787,17 @@ fun ShoppingListScreen(
                 viewModel.selectList(id)
                 showListsDialog = false
             },
-            onCreateList = { name, icon, categorizationEnabled ->
-                viewModel.createList(name, icon, categorizationEnabled)
+            onOpenCategoriesForList = { id ->
+                viewModel.selectList(id)
+                showListsDialog = false
+                viewModel.navigateTo(AppDestination.STORE_ROUTE)
+            },
+            onCreateList = { name, icon, categorizationEnabled, useDefaultCategories ->
+                viewModel.createList(name, icon, categorizationEnabled, useDefaultCategories)
                 showListsDialog = false
             },
-            onUpdateList = { id, name, icon, categorizationEnabled ->
-                viewModel.updateList(id, name, icon, categorizationEnabled)
+            onUpdateList = { id, name, icon, categorizationEnabled, useDefaultCategories ->
+                viewModel.updateList(id, name, icon, categorizationEnabled, useDefaultCategories)
             },
             onToggleCategorization = { id, enabled ->
                 viewModel.setListCategorizationEnabled(id, enabled)
@@ -727,13 +836,15 @@ fun ShoppingListScreen(
         )
     }
 
-    // Edit Item Modal (with optional Move to Another List)
+    // Edit Item Modal (with optional Move to Another List & Per-List Categories)
     state.editingItem?.let { item ->
         EditItemDialog(
             item = item,
-            categories = state.orderedCategories,
+            categoriesByList = state.orderedCategoriesByList,
+            customCategoriesByList = state.customCategoriesByList,
+            fallbackCategories = state.orderedCategories,
             lists = state.lists.map { it.list },
-            learned = state.learned,
+            learnedByList = state.learnedByList,
             categorizationEnabled = state.activeList.categorizationEnabled,
             onDismiss = viewModel::closeEditItem,
             onDelete = { viewModel.deleteItem(item.id) },
@@ -744,43 +855,77 @@ fun ShoppingListScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun ListsManagerDialog(
     lists: List<ShoppingListUi>,
     activeListId: String,
     onDismiss: () -> Unit,
     onSelectList: (String) -> Unit,
-    onCreateList: (String, String, Boolean) -> Unit,
-    onUpdateList: (String, String, String, Boolean) -> Unit,
+    onOpenCategoriesForList: (String) -> Unit,
+    onCreateList: (String, String, Boolean, Boolean) -> Unit,
+    onUpdateList: (String, String, String, Boolean, Boolean) -> Unit,
     onToggleCategorization: (String, Boolean) -> Unit,
     onDeleteList: (String) -> Unit,
 ) {
+    val dialogScrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val nameFocusRequester = remember { FocusRequester() }
     var editingList by remember { mutableStateOf<ShoppingList?>(null) }
     var nameInput by remember { mutableStateOf("") }
     var iconInput by remember { mutableStateOf("🛒") }
     var categorizationInput by remember { mutableStateOf(true) }
+    var useDefaultsInput by remember { mutableStateOf(true) }
     var pendingDelete by remember { mutableStateOf<ShoppingList?>(null) }
+
+    fun resetListForm() {
+        editingList = null
+        nameInput = ""
+        iconInput = "🛒"
+        categorizationInput = true
+        useDefaultsInput = true
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
+
+    fun submitListForm() {
+        val trimmed = nameInput.trim()
+        if (trimmed.isEmpty()) return
+        val target = editingList
+        if (target == null) {
+            onCreateList(trimmed, iconInput, categorizationInput, useDefaultsInput)
+        } else {
+            onUpdateList(target.id, trimmed, iconInput, categorizationInput, useDefaultsInput)
+            resetListForm()
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Einkaufslisten") },
         text = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier.verticalScroll(dialogScrollState),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 lists.forEach { entry ->
                     val isSelected = entry.list.id == activeListId
+                    val isBeingEdited = editingList?.id == entry.list.id
                     Surface(
                         onClick = { onSelectList(entry.list.id) },
                         shape = RoundedCornerShape(14.dp),
-                        color = if (isSelected) {
-                            BrandEmerald.copy(alpha = 0.16f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        color = when {
+                            isBeingEdited -> BrandAmber.copy(alpha = 0.16f)
+                            isSelected -> BrandEmerald.copy(alpha = 0.16f)
+                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
                         },
-                        border = if (isSelected) BorderStroke(1.5.dp, BrandEmerald) else null,
+                        border = when {
+                            isBeingEdited -> BorderStroke(1.5.dp, BrandAmber)
+                            isSelected -> BorderStroke(1.5.dp, BrandEmerald)
+                            else -> null
+                        },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -808,7 +953,10 @@ private fun ListsManagerDialog(
                                     val metaParts = buildList {
                                         add(countText)
                                         if (entry.list.isShared) add("🟢 Live")
-                                        if (!entry.list.categorizationEnabled) add("Flach")
+                                        when {
+                                            !entry.list.categorizationEnabled -> add("Flach")
+                                            !entry.list.useDefaultCategories -> add("Eigene Kategorien")
+                                        }
                                     }
                                     Text(
                                         text = metaParts.joinToString(" · "),
@@ -817,11 +965,27 @@ private fun ListsManagerDialog(
                                     )
                                 }
                                 IconButton(
+                                    onClick = { onOpenCategoriesForList(entry.list.id) },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Category,
+                                        contentDescription = "Kategorien dieser Liste anpassen",
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                                IconButton(
                                     onClick = {
                                         editingList = entry.list
                                         nameInput = entry.list.name
                                         iconInput = entry.list.icon
                                         categorizationInput = entry.list.categorizationEnabled
+                                        useDefaultsInput = entry.list.useDefaultCategories
+                                        scope.launch {
+                                            dialogScrollState.animateScrollTo(dialogScrollState.maxValue)
+                                            nameFocusRequester.requestFocus()
+                                            keyboardController?.show()
+                                        }
                                     },
                                     modifier = Modifier.size(32.dp),
                                 ) {
@@ -868,11 +1032,29 @@ private fun ListsManagerDialog(
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-                Text(
-                    text = if (editingList == null) "Neue Liste anlegen" else "Liste bearbeiten",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = editingList?.let { "Bearbeite: ${it.icon} ${it.name}" } ?: "Neue Liste anlegen",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (editingList != null) BrandEmerald else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (editingList != null) {
+                        TextButton(
+                            onClick = ::resetListForm,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Text("Abbrechen")
+                        }
+                    }
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -882,24 +1064,15 @@ private fun ListsManagerDialog(
                         onValueChange = { if (it.length <= 40) nameInput = it },
                         placeholder = { Text("z. B. Drogerie, Baumarkt") },
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { submitListForm() }),
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(nameFocusRequester),
                     )
                     Button(
-                        onClick = {
-                            val trimmed = nameInput.trim()
-                            if (trimmed.isNotEmpty()) {
-                                val target = editingList
-                                if (target == null) {
-                                    onCreateList(trimmed, iconInput, categorizationInput)
-                                } else {
-                                    onUpdateList(target.id, trimmed, iconInput, categorizationInput)
-                                    editingList = null
-                                    nameInput = ""
-                                    iconInput = "🛒"
-                                    categorizationInput = true
-                                }
-                            }
-                        },
+                        onClick = ::submitListForm,
+                        enabled = nameInput.isNotBlank(),
                         contentPadding = PaddingValues(horizontal = 12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = BrandEmerald,
@@ -912,28 +1085,53 @@ private fun ListsManagerDialog(
                         )
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(
-                            text = "Automatische Kategorisierung",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = "Aus = einfache Liste ohne Kategorien",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = categorizationInput,
-                        onCheckedChange = { categorizationInput = it },
-                    )
+
+                Text(
+                    text = "Kategorisierung für diese Liste",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                )
+                val selectedMode = when {
+                    !categorizationInput -> 2
+                    useDefaultsInput -> 0
+                    else -> 1
                 }
+                val modeLabels = listOf("Supermarkt", "Eigene", "Ohne")
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    modeLabels.forEachIndexed { idx, label ->
+                        SegmentedButton(
+                            selected = selectedMode == idx,
+                            onClick = {
+                                when (idx) {
+                                    0 -> {
+                                        categorizationInput = true
+                                        useDefaultsInput = true
+                                    }
+                                    1 -> {
+                                        categorizationInput = true
+                                        useDefaultsInput = false
+                                    }
+                                    else -> {
+                                        categorizationInput = false
+                                    }
+                                }
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(idx, modeLabels.size),
+                        ) {
+                            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                Text(
+                    text = when (selectedMode) {
+                        0 -> "Standard-Supermarktkategorien + eigene Kategorien"
+                        1 -> "Startet leer mit nur eigenen Kategorien + Sonstiges"
+                        else -> "Einfache flache Liste ohne Kategorien"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1026,7 +1224,7 @@ private fun LiquidBottomThumbDock(
             ) {
             DockIconAction(
                 icon = Icons.Outlined.LocationOn,
-                label = "Ladenweg",
+                label = "Kategorien",
                 onClick = onOpenStoreRoute,
                 modifier = Modifier.width(78.dp),
             )
@@ -1557,34 +1755,57 @@ private fun BentoProductRow(
 @Composable
 private fun EditItemDialog(
     item: ShoppingItem,
-    categories: List<CategoryInfo>,
+    categoriesByList: Map<String, List<CategoryInfo>>,
+    customCategoriesByList: Map<String, List<CustomCategory>>,
+    fallbackCategories: List<CategoryInfo>,
     lists: List<ShoppingList>,
-    learned: Map<String, String>,
+    learnedByList: Map<String, Map<String, String>>,
     categorizationEnabled: Boolean,
     onDismiss: () -> Unit,
     onDelete: () -> Unit,
     onSave: (String, String, String, String?, Boolean) -> Unit,
 ) {
-    val orderedIds = remember(categories) { categories.map { it.id } }
-    val initialCat = remember(item, learned, orderedIds) {
-        ItemClassifier.resolveCategory(item.summary, learned, orderedIds)
-    }
-    val itemKey = remember(item) { ItemClassifier.normalizeKey(item.summary) }
-    val hadLearned = remember(itemKey, learned) { learned.containsKey(itemKey) }
-
     var name by remember(item.id) { mutableStateOf(item.summary) }
     var note by remember(item.id) { mutableStateOf(item.note) }
-    var selectedCatId by remember(item.id) { mutableStateOf(initialCat) }
     var selectedListId by remember(item.id) { mutableStateOf(item.listId) }
     var resetLearned by remember(item.id) { mutableStateOf(false) }
     var catDropdownExpanded by remember { mutableStateOf(false) }
     var listDropdownExpanded by remember { mutableStateOf(false) }
 
+    val selectedList = lists.firstOrNull { it.id == selectedListId } ?: lists.firstOrNull()
+    val effectiveListId = selectedList?.id ?: item.listId
+    val categories = categoriesByList[effectiveListId]?.takeIf { it.isNotEmpty() } ?: fallbackCategories
+    val customCategories = customCategoriesByList[effectiveListId].orEmpty()
+    val learned = learnedByList[effectiveListId].orEmpty()
+    val useDefaults = selectedList?.useDefaultCategories ?: true
+    val orderedIds = remember(categories) { categories.map { it.id } }
+
+    fun resolveForSelectedList(summaryText: String, includeLearned: Boolean): String =
+        ItemClassifier.resolveCategory(
+            summary = summaryText,
+            learned = if (includeLearned) learned else emptyMap(),
+            orderedCategories = orderedIds,
+            useDefaultCategories = useDefaults,
+            customCategories = customCategories,
+        )
+
+    var selectedCatId by remember(item.id) {
+        mutableStateOf(resolveForSelectedList(item.summary, includeLearned = true))
+    }
+
+    LaunchedEffect(effectiveListId, orderedIds) {
+        if (selectedCatId !in orderedIds) {
+            selectedCatId = resolveForSelectedList(name, includeLearned = !resetLearned)
+        }
+    }
+
+    val itemKey = remember(name) { ItemClassifier.normalizeKey(name) }
+    val hadLearned = remember(itemKey, learned) { learned.containsKey(itemKey) }
+
     val selectedCat = categories.firstOrNull { it.id == selectedCatId }
         ?: categories.firstOrNull { it.id == FALLBACK_CATEGORY }
         ?: categories.first()
 
-    val selectedList = lists.firstOrNull { it.id == selectedListId } ?: lists.firstOrNull()
     val showCategoryControls = selectedList?.categorizationEnabled ?: categorizationEnabled
 
     val previewIcon = remember(name, selectedCat.icon, selectedList?.icon, showCategoryControls) {
@@ -1683,7 +1904,21 @@ private fun EditItemDialog(
                                 DropdownMenuItem(
                                     text = { Text("${list.icon} ${list.name}") },
                                     onClick = {
-                                        selectedListId = list.id
+                                        if (selectedListId != list.id) {
+                                            selectedListId = list.id
+                                            val targetCats = categoriesByList[list.id].orEmpty()
+                                            val targetIds = targetCats.map { it.id }
+                                            val targetLearned = learnedByList[list.id].orEmpty()
+                                            val targetCustoms = customCategoriesByList[list.id].orEmpty()
+                                            selectedCatId = ItemClassifier.resolveCategory(
+                                                summary = name,
+                                                learned = targetLearned,
+                                                orderedCategories = targetIds,
+                                                useDefaultCategories = list.useDefaultCategories,
+                                                customCategories = targetCustoms,
+                                            )
+                                            resetLearned = false
+                                        }
                                         listDropdownExpanded = false
                                     },
                                 )
@@ -1695,8 +1930,7 @@ private fun EditItemDialog(
                     TextButton(
                         onClick = {
                             resetLearned = true
-                            val auto = ItemClassifier.guessCategory(ItemClassifier.normalizeKey(name))
-                            selectedCatId = if (auto in orderedIds) auto else FALLBACK_CATEGORY
+                            selectedCatId = resolveForSelectedList(name, includeLearned = false)
                         },
                         contentPadding = PaddingValues(0.dp),
                     ) {
