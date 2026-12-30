@@ -131,4 +131,69 @@ class ItemClassifierTest {
         assertFalse(order.contains("Spielwaren"))
         assertEquals(FALLBACK_CATEGORY, order.last())
     }
+
+    @Test
+    fun customOnlyListExcludesSupermarketBuiltinsAndMatchesCustomNames() {
+        val customs = listOf(
+            com.keesedip.cartsmart.domain.model.CustomCategory("c_tools", "Werkzeug", "🔧", "#2e6da4"),
+            com.keesedip.cartsmart.domain.model.CustomCategory("c_paint", "Farbe & Lack", "🎨", "#c75d38"),
+            com.keesedip.cartsmart.domain.model.CustomCategory("c_screws", "Schrauben", "🔩", "#7f8c8d"),
+        )
+        val ordered = ItemClassifier.computeOrderedCategories(
+            customIds = customs.map { it.id },
+            hiddenIds = emptySet(),
+            savedOrder = listOf("c_paint", "c_tools"),
+            useDefaultCategories = false,
+        )
+
+        assertEquals(listOf("c_paint", "c_tools", "c_screws", FALLBACK_CATEGORY), ordered)
+        assertFalse(ordered.contains("Obst/Gemüse"))
+        assertFalse(ordered.contains("Kühltheke"))
+
+        // Supermarket items should NOT resolve to supermarket categories in custom-only lists
+        assertEquals(
+            FALLBACK_CATEGORY,
+            ItemClassifier.resolveCategory(
+                summary = "2 l Milch",
+                learned = emptyMap(),
+                orderedCategories = ordered,
+                useDefaultCategories = false,
+                customCategories = customs,
+            ),
+        )
+
+        // Matching against custom category names works out of the box
+        assertEquals(
+            "c_paint",
+            ItemClassifier.resolveCategory(
+                summary = "Wandfarbe weiß",
+                learned = emptyMap(),
+                orderedCategories = ordered,
+                useDefaultCategories = false,
+                customCategories = customs,
+            ),
+        )
+        assertEquals(
+            "c_screws",
+            ItemClassifier.resolveCategory(
+                summary = "20x Holzschrauben",
+                learned = emptyMap(),
+                orderedCategories = ordered,
+                useDefaultCategories = false,
+                customCategories = customs,
+            ),
+        )
+
+        // Learned per-list mapping overrides everything
+        assertEquals(
+            "c_tools",
+            ItemClassifier.resolveCategory(
+                summary = "Akkuschrauber",
+                learned = mapOf("akkuschrauber" to "c_tools"),
+                orderedCategories = ordered,
+                useDefaultCategories = false,
+                customCategories = customs,
+            ),
+        )
+    }
 }

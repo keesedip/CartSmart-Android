@@ -22,6 +22,7 @@ data class ShoppingList(
     val sortOrder: Int = 0,
     val createdAt: Long = 0L,
     val categorizationEnabled: Boolean = true,
+    val useDefaultCategories: Boolean = true,
     val syncRoomId: String? = null,
     val syncSecret: String? = null,
     val syncOwnerUid: String? = null,
@@ -76,6 +77,14 @@ data class CategoryEdit(
     val hidden: Boolean = false,
 )
 
+@Serializable
+data class ListCategoryConfig(
+    val customCategories: List<CustomCategory> = emptyList(),
+    val categoryEdits: List<CategoryEdit> = emptyList(),
+    val learned: Map<String, String> = emptyMap(),
+    val order: List<String> = emptyList(),
+)
+
 data class ParsedItem(
     val quantity: String,
     val name: String,
@@ -99,7 +108,7 @@ data class AppSettings(
 
 @Serializable
 data class CartSmartBackup(
-    val version: Int = 2,
+    val version: Int = 3,
     val exportedAt: Long = System.currentTimeMillis(),
     val lists: List<ShoppingList> = emptyList(),
     val items: List<ShoppingItem> = emptyList(),
@@ -107,6 +116,7 @@ data class CartSmartBackup(
     val order: List<String> = emptyList(),
     val customCategories: List<CustomCategory> = emptyList(),
     val categoryEdits: List<CategoryEdit> = emptyList(),
+    val listCategories: Map<String, ListCategoryConfig> = emptyMap(),
 )
 
 data class ImportSummary(

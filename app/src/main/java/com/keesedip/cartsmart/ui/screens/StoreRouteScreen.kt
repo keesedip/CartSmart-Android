@@ -27,17 +27,26 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -88,18 +97,30 @@ fun StoreRouteScreen(
 ) {
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val activeList = state.activeList
     var editingCategory by remember { mutableStateOf<CategoryInfo?>(null) }
     var nameInput by remember { mutableStateOf("") }
     var iconInput by remember { mutableStateOf("🏷️") }
     var selectedColor by remember { mutableStateOf(DefaultCategories.COLOR_PALETTE.first()) }
     var validationError by remember { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<CategoryInfo?>(null) }
+    var showListSwitcherMenu by remember { mutableStateOf(false) }
+    var showCopyFromDialog by remember { mutableStateOf(false) }
 
-    var localCategories by remember { mutableStateOf(state.orderedCategories) }
-    val reorderState = rememberInstantReorderState("store_route")
+    var localCategories by remember(activeList.id) { mutableStateOf(state.orderedCategories) }
+    val reorderState = rememberInstantReorderState("store_route_${activeList.id}")
     val gapPx = with(density) { 8.dp.toPx() }
 
-    LaunchedEffect(state.orderedCategories, reorderState.draggingId) {
+    LaunchedEffect(activeList.id) {
+        editingCategory = null
+        nameInput = ""
+        iconInput = "🏷️"
+        selectedColor = DefaultCategories.COLOR_PALETTE.first()
+        validationError = null
+        pendingDelete = null
+    }
+
+    LaunchedEffect(activeList.id, state.orderedCategories, reorderState.draggingId) {
         if (reorderState.draggingId == null) {
             localCategories = state.orderedCategories
         }
@@ -131,7 +152,7 @@ fun StoreRouteScreen(
             id != editingCategory?.id && lowerName == trimmedName.lowercase()
         }
         if (duplicate) {
-            validationError = "Diese Kategorie gibt es bereits (eventuell unter den gelöschten)."
+            validationError = "Diese Kategorie gibt es in „${activeList.name}“ bereits."
             return
         }
         viewModel.saveCategory(
@@ -146,7 +167,71 @@ fun StoreRouteScreen(
     LiquidGlassBackground(modifier = modifier) {
         Column(modifier = Modifier.fillMaxSize()) {
             TopAppBar(
-                title = { Text("Ladenweg & Kategorien", fontWeight = FontWeight.ExtraBold) },
+                title = {
+                    Column {
+                        Text(
+                            text = "Kategorien & Ladenweg",
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Box {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .then(
+                                        if (state.lists.size > 1) {
+                                            Modifier.clickable { showListSwitcherMenu = true }
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .padding(vertical = 1.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "${activeList.icon} ${activeList.name}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (state.lists.size > 1) {
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "Andere Liste wählen",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = showListSwitcherMenu,
+                                onDismissRequest = { showListSwitcherMenu = false },
+                            ) {
+                                state.lists.forEach { entry ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "${entry.list.icon} ${entry.list.name}",
+                                                fontWeight = if (entry.list.id == activeList.id) {
+                                                    FontWeight.Bold
+                                                } else {
+                                                    FontWeight.Normal
+                                                },
+                                            )
+                                        },
+                                        onClick = {
+                                            showListSwitcherMenu = false
+                                            viewModel.selectList(entry.list.id)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
@@ -167,11 +252,10 @@ fun StoreRouteScreen(
                 contentPadding = PaddingValues(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // Create / Edit Category Bento Glass Card
-                item(key = "cat_form") {
+                // Per-list Categorization Mode Card
+                item(key = "cat_mode") {
                     LiquidGlassCard(
                         shape = RoundedCornerShape(24.dp),
-                        accentTint = parseHexColor(selectedColor),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -179,292 +263,429 @@ fun StoreRouteScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
-                                text = if (editingCategory == null) "Neue Kategorie" else "Kategorie bearbeiten",
+                                text = "Kategorisierung für „${activeList.name}“",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                             )
 
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                OutlinedTextField(
-                                    value = iconInput,
-                                    onValueChange = { if (it.length <= 8) iconInput = it },
-                                    modifier = Modifier.width(66.dp),
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
-                                )
-                                OutlinedTextField(
-                                    value = nameInput,
-                                    onValueChange = {
-                                        if (it.length <= 40) {
-                                            nameInput = it
-                                            validationError = null
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
-                                    placeholder = { Text("Kategoriename") },
-                                )
-                                Button(
-                                    onClick = ::submitCategory,
-                                    shape = RoundedCornerShape(14.dp),
-                                    contentPadding = PaddingValues(0.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = BrandEmerald,
-                                        contentColor = Color.White,
-                                    ),
-                                    modifier = Modifier.size(48.dp),
-                                ) {
-                                    Icon(Icons.Default.Check, contentDescription = "Speichern")
-                                }
-                                if (editingCategory != null) {
-                                    IconButton(onClick = ::resetForm) {
-                                        Icon(Icons.Default.Close, contentDescription = "Abbrechen")
-                                    }
-                                }
+                            val selectedMode = when {
+                                !activeList.categorizationEnabled -> 2
+                                activeList.useDefaultCategories -> 0
+                                else -> 1
                             }
+                            val modeLabels = listOf("Supermarkt", "Nur eigene", "Ohne")
 
-                            validationError?.let { err ->
-                                Text(
-                                    text = err,
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-
-                            // Color Palette
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                DefaultCategories.COLOR_PALETTE.forEach { hex ->
-                                    val swatchColor = parseHexColor(hex)
-                                    val selected = hex.equals(selectedColor, ignoreCase = true)
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(swatchColor)
-                                            .then(
-                                                if (selected) {
-                                                    Modifier.border(
-                                                        2.5.dp,
-                                                        MaterialTheme.colorScheme.onSurface,
-                                                        CircleShape,
-                                                    )
-                                                } else {
-                                                    Modifier
-                                                }
-                                            )
-                                            .clickable { selectedColor = hex },
-                                    )
-                                }
-                            }
-
-                            // Emoji Picker
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                DefaultCategories.ICON_CHOICES.forEach { emoji ->
-                                    val selected = emoji == iconInput
-                                    Surface(
-                                        onClick = { iconInput = emoji },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = if (selected) {
-                                            BrandEmerald.copy(alpha = 0.22f)
-                                        } else {
-                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                                        },
-                                        border = if (selected) {
-                                            BorderStroke(1.5.dp, BrandEmerald)
-                                        } else {
-                                            BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                                        },
-                                    ) {
-                                        Text(
-                                            text = emoji,
-                                            fontSize = 18.sp,
-                                            modifier = Modifier.padding(6.dp),
-                                        )
-                                    }
-                                }
-                            }
-
-                            editingCategory?.let { cat ->
-                                if (cat.isBuiltin && cat.hasBuiltinEdits) {
-                                    TextButton(
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                modeLabels.forEachIndexed { idx, label ->
+                                    SegmentedButton(
+                                        selected = selectedMode == idx,
                                         onClick = {
-                                            viewModel.resetBuiltinCategory(cat.id)
-                                            resetForm()
+                                            when (idx) {
+                                                0 -> viewModel.setListCategorizationMode(
+                                                    listId = activeList.id,
+                                                    categorizationEnabled = true,
+                                                    useDefaultCategories = true,
+                                                )
+                                                1 -> viewModel.setListCategorizationMode(
+                                                    listId = activeList.id,
+                                                    categorizationEnabled = true,
+                                                    useDefaultCategories = false,
+                                                )
+                                                else -> viewModel.setListCategorizationMode(
+                                                    listId = activeList.id,
+                                                    categorizationEnabled = false,
+                                                    useDefaultCategories = activeList.useDefaultCategories,
+                                                )
+                                            }
                                         },
-                                        contentPadding = PaddingValues(0.dp),
+                                        shape = SegmentedButtonDefaults.itemShape(idx, modeLabels.size),
                                     ) {
-                                        Text("Auf Standard zurücksetzen")
+                                        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
+                                }
+                            }
+
+                            val modeHint = when (selectedMode) {
+                                0 -> "Standard-Supermarktkategorien plus eigene Kategorien – unabhängig von anderen Listen."
+                                1 -> "Nur eigene Kategorien + Sonstiges – ideal z. B. für Baumarkt, Drogerie oder Packlisten."
+                                else -> "Kategorisierung ist für diese Liste deaktiviert (einfache flache Liste)."
+                            }
+                            Text(
+                                text = modeHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+
+                            if (state.lists.size > 1 && activeList.categorizationEnabled) {
+                                FilledTonalButton(
+                                    onClick = { showCopyFromDialog = true },
+                                    shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Kategorien aus anderer Liste übernehmen")
                                 }
                             }
                         }
                     }
                 }
 
-                item(key = "route_header") {
-                    Column(modifier = Modifier.padding(start = 6.dp, top = 6.dp)) {
-                        Text(
-                            text = "Ladenweg (Reihenfolge im Supermarkt)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = "Einfach direkt am ⋮⋮-Griff ziehen — ohne Gedrückthalten",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                if (!activeList.categorizationEnabled) {
+                    item(key = "flat_mode_info") {
+                        LiquidGlassCard(
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "Flache Liste aktiv",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "Aktiviere oben „Supermarkt“ oder „Nur eigene“, um für „${activeList.name}“ eigene Kategorien und eine individuelle Reihenfolge festzulegen.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
-                }
-
-                item(key = "route_draggable_list") {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .instantReorderColumn(
-                                state = reorderState,
-                                onDragStart = { catId ->
-                                    reorderState.draggingId = catId
-                                    reorderState.dragOffsetY = 0f
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                },
-                                onDragDelta = { catId, delta ->
-                                    if (reorderState.draggingId != catId) return@instantReorderColumn
-                                    reorderState.dragOffsetY += delta
-                                    val curIdx = localCategories.indexOfFirst { it.id == catId }
-                                    if (curIdx < 0) return@instantReorderColumn
-
-                                    if (reorderState.dragOffsetY > 0f && curIdx < localCategories.lastIndex) {
-                                        val nextId = localCategories[curIdx + 1].id
-                                        val step = (reorderState.rowHeights[nextId] ?: 140f) + gapPx
-                                        if (reorderState.dragOffsetY > step * 0.5f) {
-                                            val mutable = localCategories.toMutableList()
-                                            val moved = mutable.removeAt(curIdx)
-                                            mutable.add(curIdx + 1, moved)
-                                            localCategories = mutable
-                                            reorderState.dragOffsetY -= step
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
-                                    } else if (reorderState.dragOffsetY < 0f && curIdx > 0) {
-                                        val prevId = localCategories[curIdx - 1].id
-                                        val step = (reorderState.rowHeights[prevId] ?: 140f) + gapPx
-                                        if (-reorderState.dragOffsetY > step * 0.5f) {
-                                            val mutable = localCategories.toMutableList()
-                                            val moved = mutable.removeAt(curIdx)
-                                            mutable.add(curIdx - 1, moved)
-                                            localCategories = mutable
-                                            reorderState.dragOffsetY += step
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
-                                    }
-                                },
-                                onDragEnd = { catId ->
-                                    if (reorderState.draggingId == catId) {
-                                        val finalOrder = localCategories.map { it.id }
-                                        reorderState.draggingId = null
-                                        reorderState.dragOffsetY = 0f
-                                        viewModel.saveCategoryOrder(finalOrder)
-                                    }
-                                },
-                            ),
-                    ) {
-                        localCategories.forEachIndexed { index, cat ->
-                            key(cat.id) {
-                                val isDragging = reorderState.draggingId == cat.id
-                                val catColor = parseHexColor(cat.colorHex)
-                                val dragScale by animateFloatAsState(
-                                    targetValue = if (isDragging) 1.02f else 1f,
-                                    label = "cat_drag_scale",
+                } else {
+                    // Create / Edit Category Bento Glass Card
+                    item(key = "cat_form") {
+                        LiquidGlassCard(
+                            shape = RoundedCornerShape(24.dp),
+                            accentTint = parseHexColor(selectedColor),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = if (editingCategory == null) {
+                                        "Neue Kategorie für „${activeList.name}“"
+                                    } else {
+                                        "Kategorie bearbeiten"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
                                 )
 
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .zIndex(if (isDragging) 10f else 0f)
-                                        .onGloballyPositioned { coords ->
-                                            if (reorderState.draggingId == null && coords.size.height > 0) {
-                                                reorderState.rowHeights[cat.id] = coords.size.height.toFloat()
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    OutlinedTextField(
+                                        value = iconInput,
+                                        onValueChange = { if (it.length <= 8) iconInput = it },
+                                        modifier = Modifier.width(66.dp),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                    )
+                                    OutlinedTextField(
+                                        value = nameInput,
+                                        onValueChange = {
+                                            if (it.length <= 40) {
+                                                nameInput = it
+                                                validationError = null
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        placeholder = {
+                                            Text(
+                                                if (activeList.useDefaultCategories) {
+                                                    "Kategoriename"
+                                                } else {
+                                                    "z. B. Werkzeug, Farbe, Holz"
+                                                }
+                                            )
+                                        },
+                                    )
+                                    Button(
+                                        onClick = ::submitCategory,
+                                        shape = RoundedCornerShape(14.dp),
+                                        contentPadding = PaddingValues(0.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = BrandEmerald,
+                                            contentColor = Color.White,
+                                        ),
+                                        modifier = Modifier.size(48.dp),
+                                    ) {
+                                        Icon(Icons.Default.Check, contentDescription = "Speichern")
+                                    }
+                                    if (editingCategory != null) {
+                                        IconButton(onClick = ::resetForm) {
+                                            Icon(Icons.Default.Close, contentDescription = "Abbrechen")
+                                        }
+                                    }
+                                }
+
+                                validationError?.let { err ->
+                                    Text(
+                                        text = err,
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+
+                                // Color Palette
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    DefaultCategories.COLOR_PALETTE.forEach { hex ->
+                                        val swatchColor = parseHexColor(hex)
+                                        val selected = hex.equals(selectedColor, ignoreCase = true)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(swatchColor)
+                                                .then(
+                                                    if (selected) {
+                                                        Modifier.border(
+                                                            2.5.dp,
+                                                            MaterialTheme.colorScheme.onSurface,
+                                                            CircleShape,
+                                                        )
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                                .clickable { selectedColor = hex },
+                                        )
+                                    }
+                                }
+
+                                // Emoji Picker
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    DefaultCategories.ICON_CHOICES.forEach { emoji ->
+                                        val selected = emoji == iconInput
+                                        Surface(
+                                            onClick = { iconInput = emoji },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (selected) {
+                                                BrandEmerald.copy(alpha = 0.22f)
+                                            } else {
+                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                                            },
+                                            border = if (selected) {
+                                                BorderStroke(1.5.dp, BrandEmerald)
+                                            } else {
+                                                BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                                            },
+                                        ) {
+                                            Text(
+                                                text = emoji,
+                                                fontSize = 18.sp,
+                                                modifier = Modifier.padding(6.dp),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                editingCategory?.let { cat ->
+                                    if (cat.isBuiltin && cat.hasBuiltinEdits) {
+                                        TextButton(
+                                            onClick = {
+                                                viewModel.resetBuiltinCategory(cat.id)
+                                                resetForm()
+                                            },
+                                            contentPadding = PaddingValues(0.dp),
+                                        ) {
+                                            Text("Auf Standard zurücksetzen")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!activeList.useDefaultCategories && localCategories.size <= 1) {
+                        item(key = "custom_only_hint") {
+                            LiquidGlassCard(
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = "Tipp: Lege oben eigene Kategorien für „${activeList.name}“ an. Artikel werden anhand des Kategorienamens oder deiner Auswahl automatisch für diese Liste gelernt.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(14.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    item(key = "route_header") {
+                        Column(modifier = Modifier.padding(start = 6.dp, top = 6.dp)) {
+                            Text(
+                                text = "Reihenfolge für „${activeList.name}“",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "Einfach direkt am ⋮⋮-Griff ziehen — ohne Gedrückthalten",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    item(key = "route_draggable_list_${activeList.id}") {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .instantReorderColumn(
+                                    state = reorderState,
+                                    onDragStart = { catId ->
+                                        reorderState.draggingId = catId
+                                        reorderState.dragOffsetY = 0f
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    },
+                                    onDragDelta = { catId, delta ->
+                                        if (reorderState.draggingId != catId) return@instantReorderColumn
+                                        reorderState.dragOffsetY += delta
+                                        val curIdx = localCategories.indexOfFirst { it.id == catId }
+                                        if (curIdx < 0) return@instantReorderColumn
+
+                                        if (reorderState.dragOffsetY > 0f && curIdx < localCategories.lastIndex) {
+                                            val nextId = localCategories[curIdx + 1].id
+                                            val step = (reorderState.rowHeights[nextId] ?: 140f) + gapPx
+                                            if (reorderState.dragOffsetY > step * 0.5f) {
+                                                val mutable = localCategories.toMutableList()
+                                                val moved = mutable.removeAt(curIdx)
+                                                mutable.add(curIdx + 1, moved)
+                                                localCategories = mutable
+                                                reorderState.dragOffsetY -= step
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        } else if (reorderState.dragOffsetY < 0f && curIdx > 0) {
+                                            val prevId = localCategories[curIdx - 1].id
+                                            val step = (reorderState.rowHeights[prevId] ?: 140f) + gapPx
+                                            if (-reorderState.dragOffsetY > step * 0.5f) {
+                                                val mutable = localCategories.toMutableList()
+                                                val moved = mutable.removeAt(curIdx)
+                                                mutable.add(curIdx - 1, moved)
+                                                localCategories = mutable
+                                                reorderState.dragOffsetY += step
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             }
                                         }
-                                        .graphicsLayer {
-                                            translationY = if (isDragging) reorderState.dragOffsetY else 0f
-                                            scaleX = dragScale
-                                            scaleY = dragScale
-                                        },
-                                ) {
-                                    LiquidGlassCard(
-                                        shape = RoundedCornerShape(18.dp),
-                                        accentTint = catColor,
-                                        elevated = isDragging,
-                                        shadowElevation = if (isDragging) 14.dp else 2.dp,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 6.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            InstantDragGrip(
-                                                itemId = cat.id,
-                                                isDragging = isDragging,
-                                                reorderState = reorderState,
-                                            )
+                                    },
+                                    onDragEnd = { catId ->
+                                        if (reorderState.draggingId == catId) {
+                                            val finalOrder = localCategories.map { it.id }
+                                            reorderState.draggingId = null
+                                            reorderState.dragOffsetY = 0f
+                                            viewModel.saveCategoryOrder(finalOrder)
+                                        }
+                                    },
+                                ),
+                        ) {
+                            localCategories.forEachIndexed { index, cat ->
+                                key(cat.id) {
+                                    val isDragging = reorderState.draggingId == cat.id
+                                    val catColor = parseHexColor(cat.colorHex)
+                                    val dragScale by animateFloatAsState(
+                                        targetValue = if (isDragging) 1.02f else 1f,
+                                        label = "cat_drag_scale",
+                                    )
 
-                                            Text(
-                                                text = "${index + 1}.",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.width(24.dp),
-                                            )
-                                            ProductIconTile(
-                                                icon = cat.icon,
-                                                accentColor = catColor,
-                                                size = 34.dp,
-                                            )
-                                            Spacer(Modifier.width(10.dp))
-                                            Text(
-                                                text = cat.name,
-                                                style = MaterialTheme.typography.bodyLarge,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            IconButton(
-                                                onClick = { startEdit(cat) },
-                                                modifier = Modifier.size(32.dp),
-                                            ) {
-                                                Icon(
-                                                    Icons.Default.Edit,
-                                                    contentDescription = "Bearbeiten",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(18.dp),
-                                                )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .zIndex(if (isDragging) 10f else 0f)
+                                            .onGloballyPositioned { coords ->
+                                                if (reorderState.draggingId == null && coords.size.height > 0) {
+                                                    reorderState.rowHeights[cat.id] = coords.size.height.toFloat()
+                                                }
                                             }
-                                            if (cat.id != FALLBACK_CATEGORY) {
+                                            .graphicsLayer {
+                                                translationY = if (isDragging) reorderState.dragOffsetY else 0f
+                                                scaleX = dragScale
+                                                scaleY = dragScale
+                                            },
+                                    ) {
+                                        LiquidGlassCard(
+                                            shape = RoundedCornerShape(18.dp),
+                                            accentTint = catColor,
+                                            elevated = isDragging,
+                                            shadowElevation = if (isDragging) 14.dp else 2.dp,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                InstantDragGrip(
+                                                    itemId = cat.id,
+                                                    isDragging = isDragging,
+                                                    reorderState = reorderState,
+                                                )
+
+                                                Text(
+                                                    text = "${index + 1}.",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.width(24.dp),
+                                                )
+                                                ProductIconTile(
+                                                    icon = cat.icon,
+                                                    accentColor = catColor,
+                                                    size = 34.dp,
+                                                )
+                                                Spacer(Modifier.width(10.dp))
+                                                Text(
+                                                    text = cat.name,
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
                                                 IconButton(
-                                                    onClick = { pendingDelete = cat },
+                                                    onClick = { startEdit(cat) },
                                                     modifier = Modifier.size(32.dp),
                                                 ) {
                                                     Icon(
-                                                        Icons.Default.Delete,
-                                                        contentDescription = "Löschen",
-                                                        tint = MaterialTheme.colorScheme.error,
+                                                        Icons.Default.Edit,
+                                                        contentDescription = "Bearbeiten",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                         modifier = Modifier.size(18.dp),
                                                     )
+                                                }
+                                                if (cat.id != FALLBACK_CATEGORY) {
+                                                    IconButton(
+                                                        onClick = { pendingDelete = cat },
+                                                        modifier = Modifier.size(32.dp),
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.Delete,
+                                                            contentDescription = "Löschen",
+                                                            tint = MaterialTheme.colorScheme.error,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -473,30 +694,30 @@ fun StoreRouteScreen(
                             }
                         }
                     }
-                }
 
-                if (state.hiddenCategories.isNotEmpty()) {
-                    item(key = "hidden_cats") {
-                        Column(modifier = Modifier.padding(top = 12.dp, bottom = 16.dp)) {
-                            Text(
-                                text = "Gelöschte Kategorien",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(start = 6.dp),
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                state.hiddenCategories.forEach { cat ->
-                                    LiquidGlassPill(onClick = { viewModel.restoreCategory(cat.id) }) {
-                                        Text(
-                                            text = "↺ ${cat.icon} ${cat.name}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.Medium,
-                                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-                                        )
+                    if (activeList.useDefaultCategories && state.hiddenCategories.isNotEmpty()) {
+                        item(key = "hidden_cats") {
+                            Column(modifier = Modifier.padding(top = 12.dp, bottom = 16.dp)) {
+                                Text(
+                                    text = "Ausgeblendete Standardkategorien",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(start = 6.dp),
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    state.hiddenCategories.forEach { cat ->
+                                        LiquidGlassPill(onClick = { viewModel.restoreCategory(cat.id) }) {
+                                            Text(
+                                                text = "↺ ${cat.icon} ${cat.name}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Medium,
+                                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -507,12 +728,89 @@ fun StoreRouteScreen(
         }
     }
 
+    if (showCopyFromDialog) {
+        val otherLists = state.lists.filter { it.list.id != activeList.id }
+        var includeLearned by remember { mutableStateOf(true) }
+        AlertDialog(
+            onDismissRequest = { showCopyFromDialog = false },
+            title = { Text("Kategorien übernehmen") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Wähle eine Liste, deren Kategorien und Reihenfolge für „${activeList.name}“ übernommen werden sollen:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    otherLists.forEach { entry ->
+                        val catCount = state.orderedCategoriesByList[entry.list.id]?.size ?: 0
+                        Surface(
+                            onClick = {
+                                viewModel.copyCategoriesFromList(entry.list.id, includeLearned)
+                                showCopyFromDialog = false
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(text = entry.list.icon, fontSize = 20.sp)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = entry.list.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    val modeLabel = if (entry.list.useDefaultCategories) {
+                                        "Supermarkt · $catCount Kategorien"
+                                    } else {
+                                        "Nur eigene · $catCount Kategorien"
+                                    }
+                                    Text(
+                                        text = modeLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Gelernte Zuordnungen mitkopieren",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        Switch(
+                            checked = includeLearned,
+                            onCheckedChange = { includeLearned = it },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCopyFromDialog = false }) {
+                    Text("Abbrechen")
+                }
+            },
+        )
+    }
+
     pendingDelete?.let { cat ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text("Kategorie löschen?") },
             text = {
-                Text("Kategorie „${cat.name}“ löschen? Zugeordnete Artikel werden automatisch neu eingeordnet.")
+                Text("Kategorie „${cat.name}“ aus „${activeList.name}“ entfernen? Andere Listen bleiben unberührt.")
             },
             dismissButton = {
                 TextButton(onClick = { pendingDelete = null }) {

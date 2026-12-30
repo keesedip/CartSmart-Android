@@ -19,6 +19,7 @@ data class ShoppingListEntity(
     val sortOrder: Int = 0,
     val createdAt: Long = 0L,
     val categorizationEnabled: Boolean = true,
+    val useDefaultCategories: Boolean = true,
     val syncRoomId: String? = null,
     val syncSecret: String? = null,
     val syncOwnerUid: String? = null,
@@ -30,6 +31,7 @@ data class ShoppingListEntity(
         sortOrder = sortOrder,
         createdAt = createdAt,
         categorizationEnabled = categorizationEnabled,
+        useDefaultCategories = useDefaultCategories,
         syncRoomId = syncRoomId,
         syncSecret = syncSecret,
         syncOwnerUid = syncOwnerUid,
@@ -43,6 +45,7 @@ data class ShoppingListEntity(
             sortOrder = list.sortOrder,
             createdAt = list.createdAt,
             categorizationEnabled = list.categorizationEnabled,
+            useDefaultCategories = list.useDefaultCategories,
             syncRoomId = list.syncRoomId,
             syncSecret = list.syncSecret,
             syncOwnerUid = list.syncOwnerUid,
@@ -89,9 +92,14 @@ data class ShoppingItemEntity(
     }
 }
 
-@Entity(tableName = "custom_categories")
+@Entity(
+    tableName = "custom_categories",
+    primaryKeys = ["listId", "id"],
+    indices = [Index(value = ["listId"])],
+)
 data class CustomCategoryEntity(
-    @PrimaryKey val id: String,
+    val listId: String = DEFAULT_LIST_ID,
+    val id: String,
     val name: String,
     val icon: String,
     val colorHex: String,
@@ -99,14 +107,19 @@ data class CustomCategoryEntity(
     fun toDomain(): CustomCategory = CustomCategory(id, name, icon, colorHex)
 
     companion object {
-        fun fromDomain(cat: CustomCategory): CustomCategoryEntity =
-            CustomCategoryEntity(cat.id, cat.name, cat.icon, cat.colorHex)
+        fun fromDomain(listId: String, cat: CustomCategory): CustomCategoryEntity =
+            CustomCategoryEntity(listId, cat.id, cat.name, cat.icon, cat.colorHex)
     }
 }
 
-@Entity(tableName = "category_edits")
+@Entity(
+    tableName = "category_edits",
+    primaryKeys = ["listId", "categoryId"],
+    indices = [Index(value = ["listId"])],
+)
 data class CategoryEditEntity(
-    @PrimaryKey val categoryId: String,
+    val listId: String = DEFAULT_LIST_ID,
+    val categoryId: String,
     val name: String? = null,
     val icon: String? = null,
     val colorHex: String? = null,
@@ -115,19 +128,29 @@ data class CategoryEditEntity(
     fun toDomain(): CategoryEdit = CategoryEdit(categoryId, name, icon, colorHex, hidden)
 
     companion object {
-        fun fromDomain(edit: CategoryEdit): CategoryEditEntity =
-            CategoryEditEntity(edit.categoryId, edit.name, edit.icon, edit.colorHex, edit.hidden)
+        fun fromDomain(listId: String, edit: CategoryEdit): CategoryEditEntity =
+            CategoryEditEntity(listId, edit.categoryId, edit.name, edit.icon, edit.colorHex, edit.hidden)
     }
 }
 
-@Entity(tableName = "learned_categories")
+@Entity(
+    tableName = "learned_categories",
+    primaryKeys = ["listId", "itemKey"],
+    indices = [Index(value = ["listId"])],
+)
 data class LearnedCategoryEntity(
-    @PrimaryKey val itemKey: String,
+    val listId: String = DEFAULT_LIST_ID,
+    val itemKey: String,
     val categoryId: String,
 )
 
-@Entity(tableName = "category_order")
+@Entity(
+    tableName = "category_order",
+    primaryKeys = ["listId", "categoryId"],
+    indices = [Index(value = ["listId"])],
+)
 data class CategoryOrderEntity(
-    @PrimaryKey val categoryId: String,
+    val listId: String = DEFAULT_LIST_ID,
+    val categoryId: String,
     val position: Int,
 )

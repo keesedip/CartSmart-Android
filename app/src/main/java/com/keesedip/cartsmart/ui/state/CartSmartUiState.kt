@@ -3,6 +3,7 @@ package com.keesedip.cartsmart.ui.state
 import com.keesedip.cartsmart.data.sync.RoomSyncStatus
 import com.keesedip.cartsmart.domain.model.AppSettings
 import com.keesedip.cartsmart.domain.model.CategoryInfo
+import com.keesedip.cartsmart.domain.model.CustomCategory
 import com.keesedip.cartsmart.domain.model.DEFAULT_LIST_ICON
 import com.keesedip.cartsmart.domain.model.DEFAULT_LIST_ID
 import com.keesedip.cartsmart.domain.model.DEFAULT_LIST_NAME
@@ -55,6 +56,8 @@ data class CartSmartUiState(
     val isLiveSyncBusy: Boolean = false,
     val groups: List<CategoryGroupUi> = emptyList(),
     val orderedCategories: List<CategoryInfo> = emptyList(),
+    val orderedCategoriesByList: Map<String, List<CategoryInfo>> = emptyMap(),
+    val customCategoriesByList: Map<String, List<CustomCategory>> = emptyMap(),
     val hiddenCategories: List<CategoryInfo> = emptyList(),
     val allCategoryNamesLower: Map<String, String> = emptyMap(),
     val recentHistory: List<ShoppingItem> = emptyList(),
@@ -62,6 +65,7 @@ data class CartSmartUiState(
     val openCount: Int = 0,
     val inCartCount: Int = 0,
     val learned: Map<String, String> = emptyMap(),
+    val learnedByList: Map<String, Map<String, String>> = emptyMap(),
     val learnedEntries: List<LearnedEntryUi> = emptyList(),
     val queryText: String = "",
     val previewCategory: CategoryInfo? = null,

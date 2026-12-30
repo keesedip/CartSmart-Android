@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.GroupAdd
@@ -65,6 +66,9 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -103,6 +107,7 @@ import androidx.compose.ui.zIndex
 import com.keesedip.cartsmart.domain.classifier.ItemClassifier
 import com.keesedip.cartsmart.domain.classifier.ProductIconResolver
 import com.keesedip.cartsmart.domain.model.CategoryInfo
+import com.keesedip.cartsmart.domain.model.CustomCategory
 import com.keesedip.cartsmart.domain.model.FALLBACK_CATEGORY
 import com.keesedip.cartsmart.domain.model.ShoppingItem
 import com.keesedip.cartsmart.domain.model.ShoppingList
@@ -683,12 +688,17 @@ fun ShoppingListScreen(
                 viewModel.selectList(id)
                 showListsDialog = false
             },
-            onCreateList = { name, icon, categorizationEnabled ->
-                viewModel.createList(name, icon, categorizationEnabled)
+            onOpenCategoriesForList = { id ->
+                viewModel.selectList(id)
+                showListsDialog = false
+                viewModel.navigateTo(AppDestination.STORE_ROUTE)
+            },
+            onCreateList = { name, icon, categorizationEnabled, useDefaultCategories ->
+                viewModel.createList(name, icon, categorizationEnabled, useDefaultCategories)
                 showListsDialog = false
             },
-            onUpdateList = { id, name, icon, categorizationEnabled ->
-                viewModel.updateList(id, name, icon, categorizationEnabled)
+            onUpdateList = { id, name, icon, categorizationEnabled, useDefaultCategories ->
+                viewModel.updateList(id, name, icon, categorizationEnabled, useDefaultCategories)
             },
             onToggleCategorization = { id, enabled ->
                 viewModel.setListCategorizationEnabled(id, enabled)
@@ -727,13 +737,15 @@ fun ShoppingListScreen(
         )
     }
 
-    // Edit Item Modal (with optional Move to Another List)
+    // Edit Item Modal (with optional Move to Another List & Per-List Categories)
     state.editingItem?.let { item ->
         EditItemDialog(
             item = item,
-            categories = state.orderedCategories,
+            categoriesByList = state.orderedCategoriesByList,
+            customCategoriesByList = state.customCategoriesByList,
+            fallbackCategories = state.orderedCategories,
             lists = state.lists.map { it.list },
-            learned = state.learned,
+            learnedByList = state.learnedByList,
             categorizationEnabled = state.activeList.categorizationEnabled,
             onDismiss = viewModel::closeEditItem,
             onDelete = { viewModel.deleteItem(item.id) },
@@ -744,15 +756,16 @@ fun ShoppingListScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun ListsManagerDialog(
     lists: List<ShoppingListUi>,
     activeListId: String,
     onDismiss: () -> Unit,
     onSelectList: (String) -> Unit,
-    onCreateList: (String, String, Boolean) -> Unit,
-    onUpdateList: (String, String, String, Boolean) -> Unit,
+    onOpenCategoriesForList: (String) -> Unit,
+    onCreateList: (String, String, Boolean, Boolean) -> Unit,
+    onUpdateList: (String, String, String, Boolean, Boolean) -> Unit,
     onToggleCategorization: (String, Boolean) -> Unit,
     onDeleteList: (String) -> Unit,
 ) {
@@ -760,6 +773,7 @@ private fun ListsManagerDialog(
     var nameInput by remember { mutableStateOf("") }
     var iconInput by remember { mutableStateOf("🛒") }
     var categorizationInput by remember { mutableStateOf(true) }
+    var useDefaultsInput by remember { mutableStateOf(true) }
     var pendingDelete by remember { mutableStateOf<ShoppingList?>(null) }
 
     AlertDialog(
@@ -808,7 +822,10 @@ private fun ListsManagerDialog(
                                     val metaParts = buildList {
                                         add(countText)
                                         if (entry.list.isShared) add("🟢 Live")
-                                        if (!entry.list.categorizationEnabled) add("Flach")
+                                        when {
+                                            !entry.list.categorizationEnabled -> add("Flach")
+                                            !entry.list.useDefaultCategories -> add("Eigene Kategorien")
+                                        }
                                     }
                                     Text(
                                         text = metaParts.joinToString(" · "),
@@ -817,11 +834,22 @@ private fun ListsManagerDialog(
                                     )
                                 }
                                 IconButton(
+                                    onClick = { onOpenCategoriesForList(entry.list.id) },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Category,
+                                        contentDescription = "Kategorien dieser Liste anpassen",
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                                IconButton(
                                     onClick = {
                                         editingList = entry.list
                                         nameInput = entry.list.name
                                         iconInput = entry.list.icon
                                         categorizationInput = entry.list.categorizationEnabled
+                                        useDefaultsInput = entry.list.useDefaultCategories
                                     },
                                     modifier = Modifier.size(32.dp),
                                 ) {
@@ -890,13 +918,14 @@ private fun ListsManagerDialog(
                             if (trimmed.isNotEmpty()) {
                                 val target = editingList
                                 if (target == null) {
-                                    onCreateList(trimmed, iconInput, categorizationInput)
+                                    onCreateList(trimmed, iconInput, categorizationInput, useDefaultsInput)
                                 } else {
-                                    onUpdateList(target.id, trimmed, iconInput, categorizationInput)
+                                    onUpdateList(target.id, trimmed, iconInput, categorizationInput, useDefaultsInput)
                                     editingList = null
                                     nameInput = ""
                                     iconInput = "🛒"
                                     categorizationInput = true
+                                    useDefaultsInput = true
                                 }
                             }
                         },
@@ -912,28 +941,53 @@ private fun ListsManagerDialog(
                         )
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(
-                            text = "Automatische Kategorisierung",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = "Aus = einfache Liste ohne Kategorien",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = categorizationInput,
-                        onCheckedChange = { categorizationInput = it },
-                    )
+
+                Text(
+                    text = "Kategorisierung für diese Liste",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                )
+                val selectedMode = when {
+                    !categorizationInput -> 2
+                    useDefaultsInput -> 0
+                    else -> 1
                 }
+                val modeLabels = listOf("Supermarkt", "Eigene", "Ohne")
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    modeLabels.forEachIndexed { idx, label ->
+                        SegmentedButton(
+                            selected = selectedMode == idx,
+                            onClick = {
+                                when (idx) {
+                                    0 -> {
+                                        categorizationInput = true
+                                        useDefaultsInput = true
+                                    }
+                                    1 -> {
+                                        categorizationInput = true
+                                        useDefaultsInput = false
+                                    }
+                                    else -> {
+                                        categorizationInput = false
+                                    }
+                                }
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(idx, modeLabels.size),
+                        ) {
+                            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                Text(
+                    text = when (selectedMode) {
+                        0 -> "Standard-Supermarktkategorien + eigene Kategorien"
+                        1 -> "Startet leer mit nur eigenen Kategorien + Sonstiges"
+                        else -> "Einfache flache Liste ohne Kategorien"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1026,7 +1080,7 @@ private fun LiquidBottomThumbDock(
             ) {
             DockIconAction(
                 icon = Icons.Outlined.LocationOn,
-                label = "Ladenweg",
+                label = "Kategorien",
                 onClick = onOpenStoreRoute,
                 modifier = Modifier.width(78.dp),
             )
@@ -1557,34 +1611,57 @@ private fun BentoProductRow(
 @Composable
 private fun EditItemDialog(
     item: ShoppingItem,
-    categories: List<CategoryInfo>,
+    categoriesByList: Map<String, List<CategoryInfo>>,
+    customCategoriesByList: Map<String, List<CustomCategory>>,
+    fallbackCategories: List<CategoryInfo>,
     lists: List<ShoppingList>,
-    learned: Map<String, String>,
+    learnedByList: Map<String, Map<String, String>>,
     categorizationEnabled: Boolean,
     onDismiss: () -> Unit,
     onDelete: () -> Unit,
     onSave: (String, String, String, String?, Boolean) -> Unit,
 ) {
-    val orderedIds = remember(categories) { categories.map { it.id } }
-    val initialCat = remember(item, learned, orderedIds) {
-        ItemClassifier.resolveCategory(item.summary, learned, orderedIds)
-    }
-    val itemKey = remember(item) { ItemClassifier.normalizeKey(item.summary) }
-    val hadLearned = remember(itemKey, learned) { learned.containsKey(itemKey) }
-
     var name by remember(item.id) { mutableStateOf(item.summary) }
     var note by remember(item.id) { mutableStateOf(item.note) }
-    var selectedCatId by remember(item.id) { mutableStateOf(initialCat) }
     var selectedListId by remember(item.id) { mutableStateOf(item.listId) }
     var resetLearned by remember(item.id) { mutableStateOf(false) }
     var catDropdownExpanded by remember { mutableStateOf(false) }
     var listDropdownExpanded by remember { mutableStateOf(false) }
 
+    val selectedList = lists.firstOrNull { it.id == selectedListId } ?: lists.firstOrNull()
+    val effectiveListId = selectedList?.id ?: item.listId
+    val categories = categoriesByList[effectiveListId]?.takeIf { it.isNotEmpty() } ?: fallbackCategories
+    val customCategories = customCategoriesByList[effectiveListId].orEmpty()
+    val learned = learnedByList[effectiveListId].orEmpty()
+    val useDefaults = selectedList?.useDefaultCategories ?: true
+    val orderedIds = remember(categories) { categories.map { it.id } }
+
+    fun resolveForSelectedList(summaryText: String, includeLearned: Boolean): String =
+        ItemClassifier.resolveCategory(
+            summary = summaryText,
+            learned = if (includeLearned) learned else emptyMap(),
+            orderedCategories = orderedIds,
+            useDefaultCategories = useDefaults,
+            customCategories = customCategories,
+        )
+
+    var selectedCatId by remember(item.id) {
+        mutableStateOf(resolveForSelectedList(item.summary, includeLearned = true))
+    }
+
+    LaunchedEffect(effectiveListId, orderedIds) {
+        if (selectedCatId !in orderedIds) {
+            selectedCatId = resolveForSelectedList(name, includeLearned = !resetLearned)
+        }
+    }
+
+    val itemKey = remember(name) { ItemClassifier.normalizeKey(name) }
+    val hadLearned = remember(itemKey, learned) { learned.containsKey(itemKey) }
+
     val selectedCat = categories.firstOrNull { it.id == selectedCatId }
         ?: categories.firstOrNull { it.id == FALLBACK_CATEGORY }
         ?: categories.first()
 
-    val selectedList = lists.firstOrNull { it.id == selectedListId } ?: lists.firstOrNull()
     val showCategoryControls = selectedList?.categorizationEnabled ?: categorizationEnabled
 
     val previewIcon = remember(name, selectedCat.icon, selectedList?.icon, showCategoryControls) {
@@ -1683,7 +1760,21 @@ private fun EditItemDialog(
                                 DropdownMenuItem(
                                     text = { Text("${list.icon} ${list.name}") },
                                     onClick = {
-                                        selectedListId = list.id
+                                        if (selectedListId != list.id) {
+                                            selectedListId = list.id
+                                            val targetCats = categoriesByList[list.id].orEmpty()
+                                            val targetIds = targetCats.map { it.id }
+                                            val targetLearned = learnedByList[list.id].orEmpty()
+                                            val targetCustoms = customCategoriesByList[list.id].orEmpty()
+                                            selectedCatId = ItemClassifier.resolveCategory(
+                                                summary = name,
+                                                learned = targetLearned,
+                                                orderedCategories = targetIds,
+                                                useDefaultCategories = list.useDefaultCategories,
+                                                customCategories = targetCustoms,
+                                            )
+                                            resetLearned = false
+                                        }
                                         listDropdownExpanded = false
                                     },
                                 )
@@ -1695,8 +1786,7 @@ private fun EditItemDialog(
                     TextButton(
                         onClick = {
                             resetLearned = true
-                            val auto = ItemClassifier.guessCategory(ItemClassifier.normalizeKey(name))
-                            selectedCatId = if (auto in orderedIds) auto else FALLBACK_CATEGORY
+                            selectedCatId = resolveForSelectedList(name, includeLearned = false)
                         },
                         contentPadding = PaddingValues(0.dp),
                     ) {

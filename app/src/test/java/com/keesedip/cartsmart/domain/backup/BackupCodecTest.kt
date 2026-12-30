@@ -112,4 +112,65 @@ class BackupCodecTest {
         assertEquals(listOf("Obst/Gemüse", "Kühltheke"), merged.order)
         assertEquals(1, merged.customCategories.size)
     }
+
+    @Test
+    fun roundTripsAndMergesBackupV3WithIsolatedPerListCategories() {
+        val local = CartSmartBackup(
+            version = 3,
+            exportedAt = 1_700_000_000_000L,
+            lists = listOf(
+                ShoppingList(id = DEFAULT_LIST_ID, name = "Supermarkt", icon = "🛒", useDefaultCategories = true),
+                ShoppingList(id = "l_baumarkt", name = "Baumarkt", icon = "🔧", useDefaultCategories = false),
+            ),
+            items = listOf(
+                ShoppingItem(id = "1", listId = DEFAULT_LIST_ID, summary = "Milch", updatedAt = 100L),
+                ShoppingItem(id = "2", listId = "l_baumarkt", summary = "Holzschrauben", updatedAt = 110L),
+            ),
+            listCategories = mapOf(
+                DEFAULT_LIST_ID to com.keesedip.cartsmart.domain.model.ListCategoryConfig(
+                    customCategories = listOf(CustomCategory("c_bio", "Bioladen", "🌱", "#2d8659")),
+                    learned = mapOf("hafermilch" to "Getränke"),
+                    order = listOf("Obst/Gemüse", "Kühltheke"),
+                ),
+                "l_baumarkt" to com.keesedip.cartsmart.domain.model.ListCategoryConfig(
+                    customCategories = listOf(CustomCategory("c_tools", "Werkzeug", "🔧", "#2e6da4")),
+                    learned = mapOf("holzschrauben" to "c_tools"),
+                    order = listOf("c_tools"),
+                ),
+            ),
+        )
+
+        val decoded = BackupCodec.decode(BackupCodec.encode(local))
+        assertEquals(local, decoded)
+        assertEquals(false, decoded.lists.first { it.id == "l_baumarkt" }.useDefaultCategories)
+
+        val incoming = CartSmartBackup(
+            version = 3,
+            exportedAt = 1_700_000_005_000L,
+            lists = listOf(
+                ShoppingList(id = "l_baumarkt", name = "Baumarkt", icon = "🔧", useDefaultCategories = false),
+            ),
+            items = emptyList(),
+            listCategories = mapOf(
+                "l_baumarkt" to com.keesedip.cartsmart.domain.model.ListCategoryConfig(
+                    customCategories = listOf(CustomCategory("c_paint", "Farbe", "🎨", "#c75d38")),
+                    learned = mapOf("wandfarbe" to "c_paint"),
+                    order = listOf("c_paint"),
+                ),
+            ),
+        )
+
+        val merged = BackupCodec.merge(local, incoming)
+        val supermarktCfg = merged.listCategories.getValue(DEFAULT_LIST_ID)
+        val baumarktCfg = merged.listCategories.getValue("l_baumarkt")
+
+        // Supermarkt stays untouched by Baumarkt's categories
+        assertEquals(listOf("c_bio"), supermarktCfg.customCategories.map { it.id })
+        assertEquals(mapOf("hafermilch" to "Getränke"), supermarktCfg.learned)
+
+        // Baumarkt merges both local & incoming custom categories and learned entries
+        assertEquals(listOf("c_tools", "c_paint"), baumarktCfg.customCategories.map { it.id })
+        assertEquals(mapOf("holzschrauben" to "c_tools", "wandfarbe" to "c_paint"), baumarktCfg.learned)
+        assertEquals(listOf("c_tools", "c_paint"), baumarktCfg.order)
+    }
 }

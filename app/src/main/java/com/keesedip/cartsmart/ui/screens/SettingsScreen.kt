@@ -180,12 +180,13 @@ fun SettingsScreen(
                         ) {
                             Text(
                                 text = if (state.learnedEntries.isEmpty()) {
-                                    "Noch keine manuellen Zuordnungen gelernt."
+                                    "Noch keine manuellen Zuordnungen für „${state.activeList.name}“."
                                 } else {
-                                    "${state.learnedEntries.size} gelernte Zuordnungen"
+                                    "${state.learnedEntries.size} gelernte Zuordnungen in „${state.activeList.name}“"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
                             )
                             if (state.learnedEntries.isNotEmpty()) {
                                 TextButton(
@@ -240,7 +241,7 @@ fun SettingsScreen(
                                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                                     contentPadding = PaddingValues(0.dp),
                                 ) {
-                                    Text("Alle gelernten Zuordnungen zurücksetzen")
+                                    Text("Zuordnungen von „${state.activeList.name}“ zurücksetzen")
                                 }
                             }
                         }
@@ -364,7 +365,7 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { confirmClearLearned = false },
             title = { Text("Gelernte Zuordnungen zurücksetzen?") },
-            text = { Text("Alle manuell gelernten Artikel-Kategorien werden entfernt und wieder automatisch erkannt.") },
+            text = { Text("Alle manuell gelernten Artikel-Kategorien in „${state.activeList.name}“ werden entfernt. Andere Listen bleiben unverändert.") },
             dismissButton = {
                 TextButton(onClick = { confirmClearLearned = false }) { Text("Abbrechen") }
             },
