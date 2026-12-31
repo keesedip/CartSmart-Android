@@ -8,6 +8,11 @@ rules_version = '2';
 //   memberIds: list<string> (1..20 unique UIDs, == [request.auth.uid] on create)
 //   listName: string (1..40)
 //   listIcon: string (1..16)
+//   categorizationEnabled: bool (optional, per-list categorization toggle)
+//   useDefaultCategories: bool (optional, per-list supermarket defaults toggle)
+//   categoryConfigJson: string (optional, 0..65536, compact JSON of customCategories/categoryEdits/learned/order)
+//   categoryUpdatedAt: int (optional, >= 0)
+//   categoryUpdatedBy: string (optional, 0..128, == request.auth.uid when modified)
 //   createdAt: int (> 0, immutable)
 //   updatedAt: int (> 0)
 // - Subcollection rooms/{roomId}/items/{itemId} (ID: item UUID) ->
@@ -25,7 +30,8 @@ rules_version = '2';
 //   get, list: authenticated room members only (request.auth.uid in resource.data.memberIds)
 //   create: any authenticated user creating a room they own with memberIds == [uid] and joinProof == ''
 //   update:
-//     (a) existing member updating listName, listIcon, updatedAt
+//     (a) existing member updating listName, listIcon, updatedAt, categorizationEnabled,
+//         useDefaultCategories, categoryConfigJson, categoryUpdatedAt, categoryUpdatedBy (== request.auth.uid if changed)
 //     (b) existing non-owner member leaving (removing only own UID from memberIds and resetting joinProof to '')
 //     (c) authenticated non-member joining by setting joinProof == request.auth.uid + ':' + resource.data.inviteSecret
 //         (must be in affectedKeys) and appending only own UID (max 20 members)
@@ -63,7 +69,9 @@ service cloud.firestore {
         ])
         && hasOnlyAllowedFields(data, [
           'ownerId', 'inviteSecret', 'joinProof', 'memberIds',
-          'listName', 'listIcon', 'createdAt', 'updatedAt'
+          'listName', 'listIcon', 'createdAt', 'updatedAt',
+          'categorizationEnabled', 'useDefaultCategories',
+          'categoryConfigJson', 'categoryUpdatedAt', 'categoryUpdatedBy'
         ])
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
         && data.inviteSecret is string && data.inviteSecret.size() >= 16 && data.inviteSecret.size() <= 64
@@ -76,18 +84,45 @@ service cloud.firestore {
         && data.listName is string && data.listName.size() >= 1 && data.listName.size() <= 40
         && data.listIcon is string && data.listIcon.size() >= 1 && data.listIcon.size() <= 16
         && data.createdAt is int && data.createdAt > 0
-        && data.updatedAt is int && data.updatedAt > 0;
+        && data.updatedAt is int && data.updatedAt > 0
+        && (!('categorizationEnabled' in data) || data.categorizationEnabled is bool)
+        && (!('useDefaultCategories' in data) || data.useDefaultCategories is bool)
+        && (!('categoryConfigJson' in data) || (data.categoryConfigJson is string && data.categoryConfigJson.toUtf8().size() <= 65536))
+        && (!('categoryUpdatedAt' in data) || (data.categoryUpdatedAt is int && data.categoryUpdatedAt >= 0))
+        && (!('categoryUpdatedBy' in data) || (data.categoryUpdatedBy is string && data.categoryUpdatedBy.size() <= 128));
+    }
+
+    function hasValidCategoryAttributionOnCreate(data) {
+      return !data.keys().hasAny([
+          'categorizationEnabled', 'useDefaultCategories',
+          'categoryConfigJson', 'categoryUpdatedAt', 'categoryUpdatedBy'
+        ])
+        || ('categoryUpdatedBy' in data && data.categoryUpdatedBy == request.auth.uid);
     }
 
     function isMemberMetadataUpdate() {
+      let diff = request.resource.data.diff(resource.data);
       return request.auth.uid in resource.data.memberIds
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['listName', 'listIcon', 'updatedAt']);
+        && diff.removedKeys().size() == 0
+        && diff.affectedKeys().hasOnly([
+          'listName', 'listIcon', 'updatedAt',
+          'categorizationEnabled', 'useDefaultCategories',
+          'categoryConfigJson', 'categoryUpdatedAt', 'categoryUpdatedBy'
+        ])
+        && (!diff.affectedKeys().hasAny([
+              'categorizationEnabled', 'useDefaultCategories',
+              'categoryConfigJson', 'categoryUpdatedAt', 'categoryUpdatedBy'
+            ])
+            || ('categoryUpdatedBy' in request.resource.data
+                && request.resource.data.categoryUpdatedBy == request.auth.uid));
     }
 
     function isMemberLeaveUpdate() {
+      let diff = request.resource.data.diff(resource.data);
       return request.auth.uid in resource.data.memberIds
         && request.auth.uid != resource.data.ownerId
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'joinProof', 'updatedAt'])
+        && diff.removedKeys().size() == 0
+        && diff.affectedKeys().hasOnly(['memberIds', 'joinProof', 'updatedAt'])
         && request.resource.data.joinProof == ''
         && request.resource.data.memberIds.size() == resource.data.memberIds.size() - 1
         && request.resource.data.memberIds.size() >= 1
@@ -95,9 +130,11 @@ service cloud.firestore {
     }
 
     function isValidJoinUpdate() {
+      let diff = request.resource.data.diff(resource.data);
       return !(request.auth.uid in resource.data.memberIds)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'joinProof', 'updatedAt'])
-        && 'joinProof' in request.resource.data.diff(resource.data).affectedKeys()
+        && diff.removedKeys().size() == 0
+        && diff.affectedKeys().hasOnly(['memberIds', 'joinProof', 'updatedAt'])
+        && 'joinProof' in diff.affectedKeys()
         && request.resource.data.joinProof == request.auth.uid + ':' + resource.data.inviteSecret
         && request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1
         && request.resource.data.memberIds.size() <= 20
@@ -135,7 +172,8 @@ service cloud.firestore {
         && isValidRoom(request.resource.data)
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.memberIds == [request.auth.uid]
-        && request.resource.data.joinProof == '';
+        && request.resource.data.joinProof == ''
+        && hasValidCategoryAttributionOnCreate(request.resource.data);
 
       allow update: if isAuthenticated()
         && isValidRoom(request.resource.data)
