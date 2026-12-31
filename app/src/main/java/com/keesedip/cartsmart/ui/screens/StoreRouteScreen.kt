@@ -1,5 +1,6 @@
 package com.keesedip.cartsmart.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -28,11 +29,13 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -65,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -113,6 +117,7 @@ fun StoreRouteScreen(
     val listState = rememberLazyListState()
     val nameFocusRequester = remember { FocusRequester() }
     val activeList = state.activeList
+    var isFormExpanded by remember { mutableStateOf(false) }
     var editingCategory by remember { mutableStateOf<CategoryInfo?>(null) }
     var nameInput by remember { mutableStateOf("") }
     var iconInput by remember { mutableStateOf("🏷️") }
@@ -127,6 +132,7 @@ fun StoreRouteScreen(
     val gapPx = with(density) { 8.dp.toPx() }
 
     LaunchedEffect(activeList.id) {
+        isFormExpanded = false
         editingCategory = null
         nameInput = ""
         iconInput = "🏷️"
@@ -145,6 +151,7 @@ fun StoreRouteScreen(
     }
 
     fun resetForm() {
+        isFormExpanded = false
         editingCategory = null
         nameInput = ""
         iconInput = "🏷️"
@@ -155,6 +162,7 @@ fun StoreRouteScreen(
     }
 
     fun startEdit(cat: CategoryInfo) {
+        isFormExpanded = true
         editingCategory = cat
         nameInput = cat.name
         iconInput = cat.icon
@@ -394,12 +402,17 @@ fun StoreRouteScreen(
                         }
                     }
                 } else {
-                    // Create / Edit Category Bento Glass Card
+                    // Create / Edit Category Bento Glass Card (collapsed by default, expandable on tap)
                     item(key = "cat_form") {
                         val isEditMode = editingCategory != null
+                        val expanded = isFormExpanded || isEditMode
+                        val chevronRotation by animateFloatAsState(
+                            targetValue = if (expanded) 180f else 0f,
+                            label = "new_cat_chevron",
+                        )
                         LiquidGlassCard(
                             shape = RoundedCornerShape(24.dp),
-                            accentTint = parseHexColor(selectedColor),
+                            accentTint = if (expanded) parseHexColor(selectedColor) else null,
                             elevated = isEditMode,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -415,26 +428,61 @@ fun StoreRouteScreen(
                                     }
                                 ),
                         ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            if (isEditMode) {
+                                                resetForm()
+                                            } else {
+                                                isFormExpanded = !isFormExpanded
+                                                if (!isFormExpanded) {
+                                                    validationError = null
+                                                    focusManager.clearFocus()
+                                                    keyboardController?.hide()
+                                                }
+                                            }
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Text(
-                                        text = editingCategory?.let {
-                                            "Bearbeite: ${it.icon} ${it.name}"
-                                        } ?: "Neue Kategorie für „${activeList.name}“",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isEditMode) BrandEmerald else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .background(BrandEmerald.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isEditMode) Icons.Default.Edit else Icons.Default.Add,
+                                            contentDescription = null,
+                                            tint = BrandEmerald,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = editingCategory?.let {
+                                                "Bearbeite: ${it.icon} ${it.name}"
+                                            } ?: "Neue Kategorie anlegen",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isEditMode) BrandEmerald else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (!expanded) {
+                                            Text(
+                                                text = "Tippen zum Aufklappen · für „${activeList.name}“",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
                                     if (isEditMode) {
                                         TextButton(
                                             onClick = ::resetForm,
@@ -442,142 +490,158 @@ fun StoreRouteScreen(
                                         ) {
                                             Text("Abbrechen")
                                         }
-                                    }
-                                }
-
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    OutlinedTextField(
-                                        value = iconInput,
-                                        onValueChange = { if (it.length <= 8) iconInput = it },
-                                        modifier = Modifier.width(66.dp),
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(14.dp),
-                                    )
-                                    OutlinedTextField(
-                                        value = nameInput,
-                                        onValueChange = {
-                                            if (it.length <= 40) {
-                                                nameInput = it
-                                                validationError = null
-                                            }
-                                        },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .focusRequester(nameFocusRequester),
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(14.dp),
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                        keyboardActions = KeyboardActions(onDone = { submitCategory() }),
-                                        placeholder = {
-                                            Text(
-                                                if (activeList.useDefaultCategories) {
-                                                    "Kategoriename"
-                                                } else {
-                                                    "z. B. Werkzeug, Farbe, Holz"
-                                                }
-                                            )
-                                        },
-                                    )
-                                    Button(
-                                        onClick = ::submitCategory,
-                                        enabled = nameInput.isNotBlank(),
-                                        shape = RoundedCornerShape(14.dp),
-                                        contentPadding = PaddingValues(0.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = BrandEmerald,
-                                            contentColor = Color.White,
-                                        ),
-                                        modifier = Modifier.size(48.dp),
-                                    ) {
-                                        Icon(Icons.Default.Check, contentDescription = "Speichern")
-                                    }
-                                    if (editingCategory != null) {
-                                        IconButton(onClick = ::resetForm) {
-                                            Icon(Icons.Default.Close, contentDescription = "Abbrechen")
-                                        }
-                                    }
-                                }
-
-                                validationError?.let { err ->
-                                    Text(
-                                        text = err,
-                                        color = MaterialTheme.colorScheme.error,
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-
-                                // Color Palette
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    DefaultCategories.COLOR_PALETTE.forEach { hex ->
-                                        val swatchColor = parseHexColor(hex)
-                                        val selected = hex.equals(selectedColor, ignoreCase = true)
-                                        Box(
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.ExpandMore,
+                                            contentDescription = if (expanded) "Zuklappen" else "Aufklappen",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier
-                                                .size(28.dp)
-                                                .clip(CircleShape)
-                                                .background(swatchColor)
-                                                .then(
-                                                    if (selected) {
-                                                        Modifier.border(
-                                                            2.5.dp,
-                                                            MaterialTheme.colorScheme.onSurface,
-                                                            CircleShape,
-                                                        )
-                                                    } else {
-                                                        Modifier
-                                                    }
-                                                )
-                                                .clickable { selectedColor = hex },
+                                                .size(22.dp)
+                                                .rotate(chevronRotation),
                                         )
                                     }
                                 }
 
-                                // Emoji Picker
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    DefaultCategories.ICON_CHOICES.forEach { emoji ->
-                                        val selected = emoji == iconInput
-                                        Surface(
-                                            onClick = { iconInput = emoji },
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = if (selected) {
-                                                BrandEmerald.copy(alpha = 0.22f)
-                                            } else {
-                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                                            },
-                                            border = if (selected) {
-                                                BorderStroke(1.5.dp, BrandEmerald)
-                                            } else {
-                                                BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                                            },
+                                AnimatedVisibility(visible = expanded) {
+                                    Column(
+                                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
                                         ) {
+                                            OutlinedTextField(
+                                                value = iconInput,
+                                                onValueChange = { if (it.length <= 8) iconInput = it },
+                                                modifier = Modifier.width(66.dp),
+                                                singleLine = true,
+                                                shape = RoundedCornerShape(14.dp),
+                                            )
+                                            OutlinedTextField(
+                                                value = nameInput,
+                                                onValueChange = {
+                                                    if (it.length <= 40) {
+                                                        nameInput = it
+                                                        validationError = null
+                                                    }
+                                                },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .focusRequester(nameFocusRequester),
+                                                singleLine = true,
+                                                shape = RoundedCornerShape(14.dp),
+                                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                                keyboardActions = KeyboardActions(onDone = { submitCategory() }),
+                                                placeholder = {
+                                                    Text(
+                                                        if (activeList.useDefaultCategories) {
+                                                            "Kategoriename"
+                                                        } else {
+                                                            "z. B. Werkzeug, Farbe, Holz"
+                                                        }
+                                                    )
+                                                },
+                                            )
+                                            Button(
+                                                onClick = ::submitCategory,
+                                                enabled = nameInput.isNotBlank(),
+                                                shape = RoundedCornerShape(14.dp),
+                                                contentPadding = PaddingValues(0.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = BrandEmerald,
+                                                    contentColor = Color.White,
+                                                ),
+                                                modifier = Modifier.size(48.dp),
+                                            ) {
+                                                Icon(Icons.Default.Check, contentDescription = "Speichern")
+                                            }
+                                            if (editingCategory != null) {
+                                                IconButton(onClick = ::resetForm) {
+                                                    Icon(Icons.Default.Close, contentDescription = "Abbrechen")
+                                                }
+                                            }
+                                        }
+
+                                        validationError?.let { err ->
                                             Text(
-                                                text = emoji,
-                                                fontSize = 18.sp,
-                                                modifier = Modifier.padding(6.dp),
+                                                text = err,
+                                                color = MaterialTheme.colorScheme.error,
+                                                style = MaterialTheme.typography.bodySmall,
                                             )
                                         }
-                                    }
-                                }
 
-                                editingCategory?.let { cat ->
-                                    if (cat.isBuiltin && cat.hasBuiltinEdits) {
-                                        TextButton(
-                                            onClick = {
-                                                viewModel.resetBuiltinCategory(cat.id)
-                                                resetForm()
-                                            },
-                                            contentPadding = PaddingValues(0.dp),
+                                        // Color Palette
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            Text("Auf Standard zurücksetzen")
+                                            DefaultCategories.COLOR_PALETTE.forEach { hex ->
+                                                val swatchColor = parseHexColor(hex)
+                                                val selected = hex.equals(selectedColor, ignoreCase = true)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(28.dp)
+                                                        .clip(CircleShape)
+                                                        .background(swatchColor)
+                                                        .then(
+                                                            if (selected) {
+                                                                Modifier.border(
+                                                                    2.5.dp,
+                                                                    MaterialTheme.colorScheme.onSurface,
+                                                                    CircleShape,
+                                                                )
+                                                            } else {
+                                                                Modifier
+                                                            }
+                                                        )
+                                                        .clickable { selectedColor = hex },
+                                                )
+                                            }
+                                        }
+
+                                        // Emoji Picker
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            DefaultCategories.ICON_CHOICES.forEach { emoji ->
+                                                val selected = emoji == iconInput
+                                                Surface(
+                                                    onClick = { iconInput = emoji },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = if (selected) {
+                                                        BrandEmerald.copy(alpha = 0.22f)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                                                    },
+                                                    border = if (selected) {
+                                                        BorderStroke(1.5.dp, BrandEmerald)
+                                                    } else {
+                                                        BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                                                    },
+                                                ) {
+                                                    Text(
+                                                        text = emoji,
+                                                        fontSize = 18.sp,
+                                                        modifier = Modifier.padding(6.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        editingCategory?.let { cat ->
+                                            if (cat.isBuiltin && cat.hasBuiltinEdits) {
+                                                TextButton(
+                                                    onClick = {
+                                                        viewModel.resetBuiltinCategory(cat.id)
+                                                        resetForm()
+                                                    },
+                                                    contentPadding = PaddingValues(0.dp),
+                                                ) {
+                                                    Text("Auf Standard zurücksetzen")
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -589,10 +653,18 @@ fun StoreRouteScreen(
                         item(key = "custom_only_hint") {
                             LiquidGlassCard(
                                 shape = RoundedCornerShape(20.dp),
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        isFormExpanded = true
+                                        scope.launch {
+                                            listState.animateScrollToItem(1)
+                                            runCatching { nameFocusRequester.requestFocus() }
+                                        }
+                                    },
                             ) {
                                 Text(
-                                    text = "Tipp: Lege oben eigene Kategorien für „${activeList.name}“ an. Artikel werden anhand des Kategorienamens oder deiner Auswahl automatisch für diese Liste gelernt.",
+                                    text = "Tipp: Tippe hier oder oben auf „Neue Kategorie anlegen“, um eigene Kategorien für „${activeList.name}“ anzulegen.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(14.dp),

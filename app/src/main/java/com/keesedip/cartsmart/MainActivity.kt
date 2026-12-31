@@ -1,9 +1,12 @@
 package com.keesedip.cartsmart
 
+import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
@@ -41,11 +44,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.keesedip.cartsmart.data.notifications.SharedListNotificationHelper
 import com.keesedip.cartsmart.ui.screens.SettingsScreen
 import com.keesedip.cartsmart.ui.screens.ShoppingListScreen
 import com.keesedip.cartsmart.ui.screens.StoreRouteScreen
@@ -87,6 +93,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingInviteIntent(intent: Intent?) {
+        val openListId = intent?.getStringExtra(SharedListNotificationHelper.EXTRA_OPEN_LIST_ID)
+        if (!openListId.isNullOrBlank()) {
+            viewModel.selectList(openListId)
+            viewModel.navigateTo(AppDestination.LIST)
+            intent.removeExtra(SharedListNotificationHelper.EXTRA_OPEN_LIST_ID)
+        }
+
         val data = intent?.data ?: return
         val isCustomScheme = data.scheme.equals("cartsmart", ignoreCase = true) &&
             data.host.equals("join", ignoreCase = true)
@@ -146,11 +159,41 @@ private fun CartSmartRoot(
     onShareText: (String) -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var importMergeMode by remember { mutableStateOf(true) }
+    var askedNotificationPermission by remember { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (!granted) {
+            viewModel.showSnackbar("Benachrichtigungen im System deaktiviert – jederzeit in den Android-Einstellungen aktivierbar")
+        }
+    }
+
+    fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val alreadyGranted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!alreadyGranted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    val hasAnySharedList = remember(state.lists) { state.lists.any { it.list.isShared } }
+    LaunchedEffect(hasAnySharedList, state.settings.sharedListNotificationsEnabled) {
+        if (hasAnySharedList && state.settings.sharedListNotificationsEnabled && !askedNotificationPermission) {
+            askedNotificationPermission = true
+            requestNotificationPermissionIfNeeded()
+        }
+    }
 
     val voiceInputLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -358,6 +401,7 @@ private fun CartSmartRoot(
                             importMergeMode = false
                             openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                         },
+                        onRequestNotificationPermission = ::requestNotificationPermissionIfNeeded,
                     )
                 }
             }

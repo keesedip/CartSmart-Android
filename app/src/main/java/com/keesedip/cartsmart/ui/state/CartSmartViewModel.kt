@@ -921,6 +921,16 @@ class CartSmartViewModel(
         viewModelScope.launch { settingsRepository.setCompactMode(enabled) }
     }
 
+    fun setSharedListNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setSharedListNotificationsEnabled(enabled)
+            showSnackbar(
+                if (enabled) "Benachrichtigungen für geteilte Listen aktiviert"
+                else "Benachrichtigungen für geteilte Listen deaktiviert"
+            )
+        }
+    }
+
     // Live-Sync (Firebase Firestore + Messenger Invite Link/Code)
     fun shareActiveListLive(onShareTextReady: (String) -> Unit) {
         val activeId = uiState.value.activeList.id
