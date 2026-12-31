@@ -105,6 +105,7 @@ data class AppSettings(
     val showHistory: Boolean = true,
     val tapRowToCheck: Boolean = true,
     val compactMode: Boolean = false,
+    val sharedListNotificationsEnabled: Boolean = true,
 )
 
 @Serializable

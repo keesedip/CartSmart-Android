@@ -72,6 +72,7 @@ fun SettingsScreen(
     onSaveBackupFile: () -> Unit,
     onImportMerge: () -> Unit,
     onImportReplace: () -> Unit,
+    onRequestNotificationPermission: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val settings = state.settings
@@ -184,6 +185,17 @@ fun SettingsScreen(
                             subtitle = "Reduziert Abstände für längere Einkaufslisten.",
                             checked = settings.compactMode,
                             onCheckedChange = viewModel::setCompactMode,
+                        )
+                        SettingSwitchRow(
+                            title = "Benachrichtigungen für geteilte Listen",
+                            subtitle = "Meldet neue Artikel, Einkaufsabschlüsse sowie geänderte Kategorien oder Reihenfolgen.",
+                            checked = settings.sharedListNotificationsEnabled,
+                            onCheckedChange = { enabled ->
+                                viewModel.setSharedListNotificationsEnabled(enabled)
+                                if (enabled) {
+                                    onRequestNotificationPermission()
+                                }
+                            },
                         )
                     }
                 }

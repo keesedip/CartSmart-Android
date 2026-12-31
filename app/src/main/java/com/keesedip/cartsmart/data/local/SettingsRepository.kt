@@ -25,6 +25,7 @@ class SettingsRepository(private val context: Context) {
         val SHOW_HISTORY = booleanPreferencesKey("show_history")
         val TAP_ROW_TO_CHECK = booleanPreferencesKey("tap_row_to_check")
         val COMPACT_MODE = booleanPreferencesKey("compact_mode")
+        val SHARED_LIST_NOTIFICATIONS = booleanPreferencesKey("shared_list_notifications")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -38,6 +39,7 @@ class SettingsRepository(private val context: Context) {
             showHistory = prefs[Keys.SHOW_HISTORY] ?: true,
             tapRowToCheck = prefs[Keys.TAP_ROW_TO_CHECK] ?: true,
             compactMode = prefs[Keys.COMPACT_MODE] ?: false,
+            sharedListNotificationsEnabled = prefs[Keys.SHARED_LIST_NOTIFICATIONS] ?: true,
         )
     }
 
@@ -67,5 +69,9 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setCompactMode(enabled: Boolean) {
         context.dataStore.edit { it[Keys.COMPACT_MODE] = enabled }
+    }
+
+    suspend fun setSharedListNotificationsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHARED_LIST_NOTIFICATIONS] = enabled }
     }
 }

@@ -14,6 +14,7 @@ import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.PersistentCacheSettings
+import com.google.firebase.firestore.Source
 import com.keesedip.cartsmart.data.local.CartSmartDao
 import com.keesedip.cartsmart.data.local.CategoryEditEntity
 import com.keesedip.cartsmart.data.local.CategoryOrderEntity
@@ -21,6 +22,7 @@ import com.keesedip.cartsmart.data.local.CustomCategoryEntity
 import com.keesedip.cartsmart.data.local.LearnedCategoryEntity
 import com.keesedip.cartsmart.data.local.ShoppingItemEntity
 import com.keesedip.cartsmart.data.local.ShoppingListEntity
+import com.keesedip.cartsmart.data.notifications.SharedListNotificationHelper
 import com.keesedip.cartsmart.domain.model.DEFAULT_LIST_ICON
 import com.keesedip.cartsmart.domain.model.ItemStatus
 import com.keesedip.cartsmart.domain.model.ListCategoryConfig
@@ -29,6 +31,8 @@ import com.keesedip.cartsmart.domain.model.ShoppingList
 import com.keesedip.cartsmart.domain.sync.LiveSyncCategoryCodec
 import com.keesedip.cartsmart.domain.sync.LiveSyncInvite
 import com.keesedip.cartsmart.domain.sync.LiveSyncInviteCodec
+import com.keesedip.cartsmart.domain.sync.SharedListChangeDetector
+import com.keesedip.cartsmart.domain.sync.SharedListChangeEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -74,6 +78,8 @@ data class JoinRoomResult(
 class FirebaseLiveSyncManager(
     context: Context,
     private val dao: CartSmartDao,
+    private val notificationHelper: SharedListNotificationHelper? = null,
+    private val notificationsEnabledProvider: suspend () -> Boolean = { true },
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -86,6 +92,8 @@ class FirebaseLiveSyncManager(
     private val writeQueue = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
     private val activeListeners = mutableMapOf<String, Pair<ListenerRegistration, ListenerRegistration>>()
+    private val hydratedRoomListeners = mutableSetOf<String>()
+    private val hydratedItemListeners = mutableSetOf<String>()
     private val _roomStatuses = MutableStateFlow<Map<String, RoomSyncStatus>>(emptyMap())
     val roomStatuses: StateFlow<Map<String, RoomSyncStatus>> = _roomStatuses.asStateFlow()
 
@@ -99,6 +107,26 @@ class FirebaseLiveSyncManager(
                     Log.w(TAG, "Serialized sync write failed", err)
                 }
             }
+        }
+    }
+
+    private suspend fun dispatchNotifications(
+        listId: String,
+        listName: String,
+        listIcon: String,
+        events: List<SharedListChangeEvent>,
+    ) {
+        val helper = notificationHelper ?: return
+        if (events.isEmpty()) return
+        val enabled = runCatching { notificationsEnabledProvider() }.getOrDefault(true)
+        if (!enabled) return
+        events.forEach { event ->
+            helper.notifyChange(
+                listId = listId,
+                listName = listName,
+                listIcon = listIcon,
+                event = event,
+            )
         }
     }
 
@@ -218,6 +246,10 @@ class FirebaseLiveSyncManager(
 
         val toRemove = synchronized(listenerLock) {
             val staleKeys = activeListeners.keys.filter { it !in desiredByListId }
+            staleKeys.forEach { key ->
+                hydratedRoomListeners.remove(key)
+                hydratedItemListeners.remove(key)
+            }
             staleKeys.mapNotNull { key -> activeListeners.remove(key) }
         }
         toRemove.forEach { (roomReg, itemsReg) ->
@@ -228,12 +260,147 @@ class FirebaseLiveSyncManager(
             _roomStatuses.update { map -> map.filterKeys { it in desiredByListId } }
         }
 
+        SharedListSyncWorker.scheduleOrCancel(appContext, sharedLists.isNotEmpty())
+
         sharedLists.forEach { list ->
             val roomId = list.syncRoomId ?: return@forEach
             val alreadyAttached = synchronized(listenerLock) { activeListeners.containsKey(list.id) }
             if (!alreadyAttached) {
                 scope.launch {
                     attachListenersForList(list.id, roomId)
+                }
+            }
+        }
+    }
+
+    /**
+     * One-shot background sync invoked by [SharedListSyncWorker] to fetch remote updates from
+     * Firestore while the app is closed, persist them locally, and notify about external changes.
+     */
+    suspend fun syncSharedListsInBackground() {
+        val sharedLists = dao.getAllLists().map { it.toDomain() }.filter { it.isShared }
+        if (sharedLists.isEmpty()) return
+
+        val uid = runCatching { ensureSignedInUid() }.getOrNull() ?: return
+
+        for (list in sharedLists) {
+            val roomId = list.syncRoomId ?: continue
+            val roomRef = firestore.collection(COLLECTION_ROOMS).document(roomId)
+
+            val roomSnap = runCatching { roomRef.get(Source.SERVER).await() }.getOrNull()
+            val itemsSnap = runCatching { roomRef.collection(SUBCOLLECTION_ITEMS).get(Source.SERVER).await() }.getOrNull()
+
+            roomApplyMutex.withLock {
+                var effectiveName = list.name
+                var effectiveIcon = list.icon
+                val pendingEvents = mutableListOf<SharedListChangeEvent>()
+
+                if (roomSnap != null && roomSnap.exists()) {
+                    val local = dao.getAllLists().firstOrNull { it.id == list.id }
+                    if (local != null) {
+                        val remoteName = roomSnap.getString("listName")?.trim().orEmpty()
+                        val remoteIcon = roomSnap.getString("listIcon")?.trim().orEmpty()
+                        val remoteCatEnabled = roomSnap.getBoolean("categorizationEnabled")
+                        val remoteUseDefaults = roomSnap.getBoolean("useDefaultCategories")
+                        val remoteCatJson = roomSnap.getString("categoryConfigJson")
+                        val remoteCatUpdatedBy = roomSnap.getString("categoryUpdatedBy").orEmpty()
+
+                        val isExternalCategoryUpdate = remoteCatUpdatedBy.isEmpty() || remoteCatUpdatedBy != uid
+                        val nextName = remoteName.ifEmpty { local.name }.take(40)
+                        val nextIcon = remoteIcon.ifEmpty { local.icon }.take(8)
+                        val nextCatEnabled = if (isExternalCategoryUpdate && remoteCatEnabled != null) {
+                            remoteCatEnabled
+                        } else {
+                            local.categorizationEnabled
+                        }
+                        val nextUseDefaults = if (isExternalCategoryUpdate && remoteUseDefaults != null) {
+                            remoteUseDefaults
+                        } else {
+                            local.useDefaultCategories
+                        }
+                        effectiveName = nextName
+                        effectiveIcon = nextIcon
+
+                        val decodedCatConfig = if (isExternalCategoryUpdate && remoteCatJson != null) {
+                            LiveSyncCategoryCodec.decode(remoteCatJson)
+                        } else {
+                            null
+                        }
+                        val localCatConfig = loadLocalCategoryConfig(list.id)
+                        val catEvent = if (isExternalCategoryUpdate && remoteCatUpdatedBy.isNotBlank() && remoteCatUpdatedBy != uid) {
+                            SharedListChangeDetector.detectCategoryChange(
+                                localCategorizationEnabled = local.categorizationEnabled,
+                                localUseDefaultCategories = local.useDefaultCategories,
+                                localConfig = localCatConfig,
+                                remoteCategorizationEnabled = nextCatEnabled,
+                                remoteUseDefaultCategories = nextUseDefaults,
+                                remoteConfig = decodedCatConfig ?: localCatConfig,
+                            )
+                        } else {
+                            null
+                        }
+
+                        if (
+                            local.name != nextName ||
+                            local.icon != nextIcon ||
+                            local.categorizationEnabled != nextCatEnabled ||
+                            local.useDefaultCategories != nextUseDefaults
+                        ) {
+                            dao.upsertList(
+                                local.copy(
+                                    name = nextName,
+                                    icon = nextIcon,
+                                    categorizationEnabled = nextCatEnabled,
+                                    useDefaultCategories = nextUseDefaults,
+                                )
+                            )
+                        }
+                        if (decodedCatConfig != null) {
+                            applyRemoteCategoryConfig(list.id, decodedCatConfig)
+                        }
+                        if (catEvent != null) {
+                            pendingEvents += catEvent
+                        }
+                    }
+                }
+
+                if (itemsSnap != null) {
+                    val localById = dao.getItemsForList(list.id).associateBy { it.id }
+                    val toUpsert = mutableListOf<ShoppingItemEntity>()
+                    val appliedRemote = mutableListOf<Pair<ShoppingItem, String>>()
+
+                    for (doc in itemsSnap.documents) {
+                        val remoteEntity = documentToItemEntity(doc, list.id) ?: continue
+                        val remoteUpdatedBy = doc.getString("updatedBy").orEmpty()
+                        val local = localById[remoteEntity.id]
+                        val shouldApply = LiveSyncCategoryCodec.shouldApplyRemoteItem(
+                            local = local?.toDomain(),
+                            remote = remoteEntity.toDomain(),
+                            remoteUpdatedBy = remoteUpdatedBy,
+                            localUid = uid,
+                            snapshotFromServer = true,
+                            docHasPendingWrites = false,
+                        )
+                        if (shouldApply) {
+                            toUpsert += remoteEntity
+                            appliedRemote += remoteEntity.toDomain() to remoteUpdatedBy
+                        }
+                    }
+
+                    if (toUpsert.isNotEmpty()) {
+                        dao.upsertItems(toUpsert)
+                    }
+                    if (appliedRemote.isNotEmpty()) {
+                        pendingEvents += SharedListChangeDetector.detectItemChanges(
+                            localById = localById.mapValues { it.value.toDomain() },
+                            remoteApplied = appliedRemote,
+                            localUid = uid,
+                        )
+                    }
+                }
+
+                if (pendingEvents.isNotEmpty()) {
+                    dispatchNotifications(list.id, effectiveName, effectiveIcon, pendingEvents)
                 }
             }
         }
@@ -290,6 +457,14 @@ class FirebaseLiveSyncManager(
                 roomApplyMutex.withLock {
                     val local = dao.getAllLists().firstOrNull { it.id == listId } ?: return@withLock
 
+                    val wasHydrated = synchronized(listenerLock) {
+                        val prev = listId in hydratedRoomListeners
+                        if (fromServer && !snapshot.metadata.isFromCache) {
+                            hydratedRoomListeners.add(listId)
+                        }
+                        prev
+                    }
+
                     // Auto-upgrade legacy rooms created before v1.6.0 once when owner opens them
                     if (fromServer && remoteCatJson == null && remoteOwnerId == uid) {
                         pushListCategoriesAsync(local.toDomain(), loadLocalCategoryConfig(listId))
@@ -310,6 +485,31 @@ class FirebaseLiveSyncManager(
                         local.useDefaultCategories
                     }
 
+                    val decodedCatConfig = if (isExternalCategoryUpdate && remoteCatJson != null) {
+                        LiveSyncCategoryCodec.decode(remoteCatJson)
+                    } else {
+                        null
+                    }
+                    val localCatConfig = loadLocalCategoryConfig(listId)
+                    val catEvent = if (
+                        wasHydrated &&
+                        !snapshot.metadata.isFromCache &&
+                        isExternalCategoryUpdate &&
+                        remoteCatUpdatedBy.isNotBlank() &&
+                        remoteCatUpdatedBy != uid
+                    ) {
+                        SharedListChangeDetector.detectCategoryChange(
+                            localCategorizationEnabled = local.categorizationEnabled,
+                            localUseDefaultCategories = local.useDefaultCategories,
+                            localConfig = localCatConfig,
+                            remoteCategorizationEnabled = nextCatEnabled,
+                            remoteUseDefaultCategories = nextUseDefaults,
+                            remoteConfig = decodedCatConfig ?: localCatConfig,
+                        )
+                    } else {
+                        null
+                    }
+
                     if (
                         local.name != nextName ||
                         local.icon != nextIcon ||
@@ -326,11 +526,12 @@ class FirebaseLiveSyncManager(
                         )
                     }
 
-                    if (isExternalCategoryUpdate && remoteCatJson != null) {
-                        val decoded = LiveSyncCategoryCodec.decode(remoteCatJson)
-                        if (decoded != null) {
-                            applyRemoteCategoryConfig(listId, decoded)
-                        }
+                    if (decodedCatConfig != null) {
+                        applyRemoteCategoryConfig(listId, decodedCatConfig)
+                    }
+
+                    if (catEvent != null) {
+                        dispatchNotifications(listId, nextName, nextIcon, listOf(catEvent))
                     }
                 }
             }
@@ -361,8 +562,17 @@ class FirebaseLiveSyncManager(
 
                 scope.launch {
                     roomApplyMutex.withLock {
+                        val wasHydrated = synchronized(listenerLock) {
+                            val prev = listId in hydratedItemListeners
+                            if (snapshotFromServer) {
+                                hydratedItemListeners.add(listId)
+                            }
+                            prev
+                        }
+
                         val localById = dao.getItemsForList(listId).associateBy { it.id }
                         val toUpsert = mutableListOf<ShoppingItemEntity>()
+                        val appliedRemote = mutableListOf<Pair<ShoppingItem, String>>()
                         val toDelete = mutableListOf<String>()
 
                         val docsToInspect = if (snapshotFromServer) {
@@ -389,6 +599,7 @@ class FirebaseLiveSyncManager(
                             )
                             if (shouldApply) {
                                 toUpsert += remoteEntity
+                                appliedRemote += remoteEntity.toDomain() to remoteUpdatedBy
                             }
                         }
 
@@ -408,6 +619,20 @@ class FirebaseLiveSyncManager(
                             dao.upsertItems(toUpsert)
                         }
                         toDelete.forEach { dao.deleteItem(it) }
+
+                        if (wasHydrated && snapshotFromServer && appliedRemote.isNotEmpty()) {
+                            val events = SharedListChangeDetector.detectItemChanges(
+                                localById = localById.mapValues { it.value.toDomain() },
+                                remoteApplied = appliedRemote,
+                                localUid = uid,
+                            )
+                            if (events.isNotEmpty()) {
+                                val listMeta = dao.getAllLists().firstOrNull { it.id == listId }
+                                if (listMeta != null) {
+                                    dispatchNotifications(listId, listMeta.name, listMeta.icon, events)
+                                }
+                            }
+                        }
                     }
                 }
             }
