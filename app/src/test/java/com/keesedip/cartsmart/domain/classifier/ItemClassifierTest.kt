@@ -235,4 +235,46 @@ class ItemClassifierTest {
             ),
         )
     }
+
+    @Test
+    fun defaultSupermarketOrderMatchesPreferredRouteAndRespectsSavedOrder() {
+        val defaultOrder = ItemClassifier.computeOrderedCategories(
+            customIds = emptyList(),
+            hiddenIds = emptySet(),
+            savedOrder = emptyList(),
+            useDefaultCategories = true,
+        )
+        assertEquals(
+            listOf(
+                "Drogerie",
+                "Haushalt",
+                "Brot/Backwaren",
+                "Nudeln & Soßen",
+                "Obst/Gemüse",
+                "Fleischtheke",
+                "TK-Waren",
+                "Aufschnitt",
+                "Kühltheke",
+                "Konserven/Vorräte",
+                "Getränke",
+                "Süßigkeiten",
+                "Tierbedarf",
+                "Spielwaren",
+                "Eis",
+                "Schreibwaren",
+                FALLBACK_CATEGORY,
+            ),
+            defaultOrder,
+        )
+
+        // Existing saved order from an earlier app version must never be overwritten
+        val existingSaved = listOf("Obst/Gemüse", "Kühltheke", "Getränke")
+        val preserved = ItemClassifier.computeOrderedCategories(
+            customIds = emptyList(),
+            hiddenIds = emptySet(),
+            savedOrder = existingSaved,
+            useDefaultCategories = true,
+        )
+        assertEquals(existingSaved, preserved.take(3))
+    }
 }
