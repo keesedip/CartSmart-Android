@@ -66,6 +66,7 @@ data class ShoppingItemEntity(
     val inCart: Boolean = false,
     val sortOrder: Int = 0,
     val updatedAt: Long = 0L,
+    val categoryId: String? = null,
 ) {
     fun toDomain(): ShoppingItem = ShoppingItem(
         id = id,
@@ -76,6 +77,7 @@ data class ShoppingItemEntity(
         inCart = inCart,
         sortOrder = sortOrder,
         updatedAt = updatedAt,
+        categoryId = categoryId,
     )
 
     companion object {
@@ -88,6 +90,7 @@ data class ShoppingItemEntity(
             inCart = item.inCart,
             sortOrder = item.sortOrder,
             updatedAt = item.updatedAt,
+            categoryId = item.categoryId,
         )
     }
 }

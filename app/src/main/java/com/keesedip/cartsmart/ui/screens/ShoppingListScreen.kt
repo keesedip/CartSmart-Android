@@ -489,7 +489,37 @@ fun ShoppingListScreen(
                         }
                     }
 
-                    // Quick category override chips
+                    // Hint when typed item already exists in the currently selected category
+                    AnimatedVisibility(
+                        visible = state.previewDuplicateInCategory &&
+                            state.activeList.categorizationEnabled &&
+                            state.previewCategory != null &&
+                            !state.showQuickCategoryPicker,
+                    ) {
+                        state.previewCategory?.let { cat ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp, start = 4.dp, end = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                LiquidGlassPill(
+                                    onClick = viewModel::toggleQuickCategoryPicker,
+                                    accentTint = BrandAmber,
+                                ) {
+                                    Text(
+                                        text = "Bereits in ${cat.icon} ${cat.name} · andere Kategorie wählen",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Quick category override chips (marks categories already containing this item)
                     AnimatedVisibility(visible = state.showQuickCategoryPicker && state.queryText.isNotBlank()) {
                         LiquidGlassCard(
                             shape = RoundedCornerShape(18.dp),
@@ -497,23 +527,37 @@ fun ShoppingListScreen(
                                 .fillMaxWidth()
                                 .padding(top = 8.dp),
                         ) {
-                            FlowRow(
-                                modifier = Modifier.padding(10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                val activeId = state.previewCategory?.id
-                                state.orderedCategories.forEach { cat ->
-                                    FilterChip(
-                                        selected = cat.id == activeId,
-                                        onClick = { viewModel.selectQuickCategoryOverride(cat.id) },
-                                        label = {
-                                            Text(
-                                                text = "${cat.icon} ${cat.name}",
-                                                style = MaterialTheme.typography.labelMedium,
-                                            )
-                                        },
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                if (state.occupiedCategoriesForQuery.isNotEmpty()) {
+                                    Text(
+                                        text = "Wähle eine freie Kategorie (✓ = bereits enthalten)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(start = 2.dp, bottom = 6.dp),
                                     )
+                                }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    val activeId = state.previewCategory?.id
+                                    state.orderedCategories.forEach { cat ->
+                                        val isOccupied = cat.id in state.occupiedCategoriesForQuery
+                                        FilterChip(
+                                            selected = cat.id == activeId,
+                                            onClick = { viewModel.selectQuickCategoryOverride(cat.id) },
+                                            label = {
+                                                Text(
+                                                    text = if (isOccupied) {
+                                                        "✓ ${cat.icon} ${cat.name}"
+                                                    } else {
+                                                        "${cat.icon} ${cat.name}"
+                                                    },
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                )
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -546,7 +590,11 @@ fun ShoppingListScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clickable {
-                                                viewModel.submitNewItem(suggestion.item.summary)
+                                                val targetCat = state.pendingCategoryOverride ?: suggestion.category.id
+                                                viewModel.submitNewItem(
+                                                    explicitText = suggestion.item.summary,
+                                                    explicitCategoryId = if (state.activeList.categorizationEnabled) targetCat else null,
+                                                )
                                                 dismissComposerFocus()
                                             }
                                             .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -721,19 +769,43 @@ fun ShoppingListScreen(
                                 } else {
                                     state.recentHistory.take(10)
                                 }
+                                val openKeysInActive = remember(state.groups) {
+                                    state.groups.flatMap { it.items }
+                                        .map { ItemClassifier.normalizeKey(it.summary) }
+                                        .toSet()
+                                }
+                                val historyKeyCounts = remember(state.recentHistory) {
+                                    state.recentHistory.groupingBy { ItemClassifier.normalizeKey(it.summary) }.eachCount()
+                                }
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     visibleHistory.forEach { item ->
-                                        val icon = remember(item.summary) {
-                                            ProductIconResolver.resolveIcon(item.summary, "＋")
+                                        val historyCat = state.recentHistoryCategories[item.id]
+                                        val icon = remember(item.summary, historyCat?.icon) {
+                                            ProductIconResolver.resolveIcon(item.summary, historyCat?.icon ?: "＋")
+                                        }
+                                        val normKey = remember(item.summary) { ItemClassifier.normalizeKey(item.summary) }
+                                        val chipLabel = if (
+                                            state.activeList.categorizationEnabled &&
+                                            historyCat != null &&
+                                            (normKey in openKeysInActive || (historyKeyCounts[normKey] ?: 0) > 1)
+                                        ) {
+                                            "$icon ${item.summary} · ${historyCat.icon} ${historyCat.name}"
+                                        } else {
+                                            "$icon ${item.summary}"
                                         }
                                         LiquidGlassPill(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(99.dp))
                                                 .combinedClickable(
-                                                    onClick = { viewModel.submitNewItem(item.summary) },
+                                                    onClick = {
+                                                        viewModel.submitNewItem(
+                                                            explicitText = item.summary,
+                                                            explicitCategoryId = if (state.activeList.categorizationEnabled) historyCat?.id else null,
+                                                        )
+                                                    },
                                                     onLongClick = {
                                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                                         viewModel.removeFromHistory(item)
@@ -741,7 +813,7 @@ fun ShoppingListScreen(
                                                 ),
                                         ) {
                                             Text(
-                                                text = "$icon ${item.summary}",
+                                                text = chipLabel,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 fontWeight = FontWeight.Medium,
                                                 modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
@@ -845,6 +917,7 @@ fun ShoppingListScreen(
             fallbackCategories = state.orderedCategories,
             lists = state.lists.map { it.list },
             learnedByList = state.learnedByList,
+            openItemsByList = state.openItemsByList,
             categorizationEnabled = state.activeList.categorizationEnabled,
             onDismiss = viewModel::closeEditItem,
             onDelete = { viewModel.deleteItem(item.id) },
@@ -1760,6 +1833,7 @@ private fun EditItemDialog(
     fallbackCategories: List<CategoryInfo>,
     lists: List<ShoppingList>,
     learnedByList: Map<String, Map<String, String>>,
+    openItemsByList: Map<String, List<ShoppingItem>>,
     categorizationEnabled: Boolean,
     onDismiss: () -> Unit,
     onDelete: () -> Unit,
@@ -1790,7 +1864,16 @@ private fun EditItemDialog(
         )
 
     var selectedCatId by remember(item.id) {
-        mutableStateOf(resolveForSelectedList(item.summary, includeLearned = true))
+        mutableStateOf(
+            ItemClassifier.resolveItemCategory(
+                summary = item.summary,
+                explicitCategoryId = item.categoryId,
+                learned = learned,
+                orderedCategories = orderedIds,
+                useDefaultCategories = useDefaults,
+                customCategories = customCategories,
+            )
+        )
     }
 
     LaunchedEffect(effectiveListId, orderedIds) {
@@ -1800,13 +1883,51 @@ private fun EditItemDialog(
     }
 
     val itemKey = remember(name) { ItemClassifier.normalizeKey(name) }
-    val hadLearned = remember(itemKey, learned) { learned.containsKey(itemKey) }
+    val autoCatForName = remember(name, orderedIds, useDefaults, customCategories) {
+        resolveForSelectedList(name, includeLearned = false)
+    }
+    val hadLearned = remember(itemKey, learned, item.categoryId, autoCatForName) {
+        learned.containsKey(itemKey) || (!item.categoryId.isNullOrBlank() && item.categoryId != autoCatForName)
+    }
 
     val selectedCat = categories.firstOrNull { it.id == selectedCatId }
         ?: categories.firstOrNull { it.id == FALLBACK_CATEGORY }
         ?: categories.first()
 
     val showCategoryControls = selectedList?.categorizationEnabled ?: categorizationEnabled
+
+    val targetOpenItems = openItemsByList[effectiveListId].orEmpty()
+    val occupiedCategoryIds = remember(targetOpenItems, item.id, itemKey, showCategoryControls, learned, orderedIds, useDefaults, customCategories) {
+        if (itemKey.isEmpty() || !showCategoryControls) {
+            emptySet()
+        } else {
+            targetOpenItems
+                .filter { other -> other.id != item.id && ItemClassifier.normalizeKey(other.summary) == itemKey }
+                .map { other ->
+                    ItemClassifier.resolveItemCategory(
+                        summary = other.summary,
+                        explicitCategoryId = other.categoryId,
+                        learned = learned,
+                        orderedCategories = orderedIds,
+                        useDefaultCategories = useDefaults,
+                        customCategories = customCategories,
+                    )
+                }
+                .toSet()
+        }
+    }
+
+    val hasDuplicateCollision = remember(targetOpenItems, item.id, itemKey, showCategoryControls, selectedCat.id, occupiedCategoryIds) {
+        if (itemKey.isEmpty()) {
+            false
+        } else if (showCategoryControls) {
+            selectedCat.id in occupiedCategoryIds
+        } else {
+            targetOpenItems.any { other ->
+                other.id != item.id && ItemClassifier.normalizeKey(other.summary) == itemKey
+            }
+        }
+    }
 
     val previewIcon = remember(name, selectedCat.icon, selectedList?.icon, showCategoryControls) {
         val fallbackIcon = if (showCategoryControls) selectedCat.icon else (selectedList?.icon ?: "🛒")
@@ -1835,6 +1956,7 @@ private fun EditItemDialog(
                     onValueChange = { name = it },
                     label = { Text("Artikel (mit optionaler Menge)") },
                     singleLine = true,
+                    isError = hasDuplicateCollision,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -1854,6 +1976,7 @@ private fun EditItemDialog(
                             value = "${selectedCat.icon} ${selectedCat.name}",
                             onValueChange = {},
                             readOnly = true,
+                            isError = hasDuplicateCollision,
                             label = { Text("Kategorie") },
                             trailingIcon = {
                                 ExposedDropdownMenuDefaults.TrailingIcon(expanded = catDropdownExpanded)
@@ -1867,8 +1990,17 @@ private fun EditItemDialog(
                             onDismissRequest = { catDropdownExpanded = false },
                         ) {
                             categories.forEach { cat ->
+                                val occupied = cat.id in occupiedCategoryIds
                                 DropdownMenuItem(
-                                    text = { Text("${cat.icon} ${cat.name}") },
+                                    text = {
+                                        Text(
+                                            text = if (occupied) {
+                                                "✓ ${cat.icon} ${cat.name} (bereits enthalten)"
+                                            } else {
+                                                "${cat.icon} ${cat.name}"
+                                            },
+                                        )
+                                    },
                                     onClick = {
                                         selectedCatId = cat.id
                                         resetLearned = false
@@ -1878,6 +2010,17 @@ private fun EditItemDialog(
                             }
                         }
                     }
+                }
+                if (hasDuplicateCollision) {
+                    Text(
+                        text = if (showCategoryControls) {
+                            "Dieser Artikel steht bereits in „${selectedCat.name}“. Wähle eine andere Kategorie."
+                        } else {
+                            "Dieser Artikel steht bereits auf der ausgewählten Liste."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
                 if (lists.size > 1 && selectedList != null) {
                     ExposedDropdownMenuBox(
@@ -1956,8 +2099,9 @@ private fun EditItemDialog(
         },
         confirmButton = {
             Button(
+                enabled = name.isNotBlank() && !hasDuplicateCollision,
                 onClick = {
-                    if (name.isNotBlank()) {
+                    if (name.isNotBlank() && !hasDuplicateCollision) {
                         onSave(name.trim(), note.trim(), selectedCatId, selectedListId, resetLearned)
                     }
                 },

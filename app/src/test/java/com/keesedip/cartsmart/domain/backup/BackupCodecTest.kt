@@ -173,4 +173,48 @@ class BackupCodecTest {
         assertEquals(mapOf("holzschrauben" to "c_tools", "wandfarbe" to "c_paint"), baumarktCfg.learned)
         assertEquals(listOf("c_tools", "c_paint"), baumarktCfg.order)
     }
+
+    @Test
+    fun mergePreservesDuplicateItemNamesInDifferentCategories() {
+        val local = CartSmartBackup(
+            version = 3,
+            lists = listOf(ShoppingList(id = DEFAULT_LIST_ID, name = "Einkaufsliste", icon = "🛒")),
+            items = listOf(
+                ShoppingItem(
+                    id = "1",
+                    listId = DEFAULT_LIST_ID,
+                    summary = "Wasser",
+                    categoryId = "Getränke",
+                    updatedAt = 100L,
+                ),
+            ),
+        )
+        val incoming = CartSmartBackup(
+            version = 3,
+            lists = listOf(ShoppingList(id = DEFAULT_LIST_ID, name = "Einkaufsliste", icon = "🛒")),
+            items = listOf(
+                ShoppingItem(
+                    id = "2",
+                    listId = DEFAULT_LIST_ID,
+                    summary = "2x Wasser",
+                    categoryId = "Getränke",
+                    updatedAt = 200L,
+                ),
+                ShoppingItem(
+                    id = "3",
+                    listId = DEFAULT_LIST_ID,
+                    summary = "Wasser",
+                    categoryId = "Haushalt",
+                    updatedAt = 150L,
+                ),
+            ),
+        )
+
+        val merged = BackupCodec.merge(local, incoming)
+        assertEquals(2, merged.items.size)
+        val drinksWater = merged.items.first { it.categoryId == "Getränke" }
+        val householdWater = merged.items.first { it.categoryId == "Haushalt" }
+        assertEquals("2x Wasser", drinksWater.summary)
+        assertEquals("Wasser", householdWater.summary)
+    }
 }

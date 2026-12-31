@@ -41,6 +41,7 @@ data class ShoppingItem(
     val inCart: Boolean = false,
     val sortOrder: Int = 0,
     val updatedAt: Long = 0L,
+    val categoryId: String? = null,
 )
 
 data class CategoryDefinition(

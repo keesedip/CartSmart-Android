@@ -196,4 +196,43 @@ class ItemClassifierTest {
             ),
         )
     }
+
+    @Test
+    fun resolveItemCategoryHonorsExplicitCategoryAndFallsBackWhenRemoved() {
+        val ordered = listOf("Getränke", "Haushalt", "Kühltheke", FALLBACK_CATEGORY)
+        val learned = mapOf("wasser" to "Getränke")
+
+        // Explicit categoryId overrides both learned and auto classification so duplicates coexist
+        assertEquals(
+            "Haushalt",
+            ItemClassifier.resolveItemCategory(
+                summary = "Wasser",
+                explicitCategoryId = "Haushalt",
+                learned = learned,
+                orderedCategories = ordered,
+            ),
+        )
+
+        // Null explicit categoryId falls back to learned / automatic classification
+        assertEquals(
+            "Getränke",
+            ItemClassifier.resolveItemCategory(
+                summary = "Wasser",
+                explicitCategoryId = null,
+                learned = learned,
+                orderedCategories = ordered,
+            ),
+        )
+
+        // Removed/hidden explicit categoryId gracefully falls back to learned/auto
+        assertEquals(
+            "Getränke",
+            ItemClassifier.resolveItemCategory(
+                summary = "Wasser",
+                explicitCategoryId = "c_deleted",
+                learned = learned,
+                orderedCategories = ordered,
+            ),
+        )
+    }
 }

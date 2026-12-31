@@ -100,6 +100,11 @@
           "type": "string",
           "description": "Firebase Auth UID of the member who last wrote this item.",
           "maxLength": 128
+        },
+        "categoryId": {
+          "type": "string",
+          "description": "Optional explicit category ID for this item (empty string for automatic classification).",
+          "maxLength": 64
         }
       },
       "required": [

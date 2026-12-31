@@ -86,4 +86,84 @@ class LiveSyncCategoryCodecTest {
             LiveSyncCategoryCodec.computeReorderedSortSlots(listOf(10, 3, 3)),
         )
     }
+
+    @Test
+    fun shouldApplyRemoteItemConvergesCheckedAndCompletedStatesEvenUnderClockSkew() {
+        val base = com.keesedip.cartsmart.domain.model.ShoppingItem(
+            id = "item-1",
+            summary = "Milch",
+            status = com.keesedip.cartsmart.domain.model.ItemStatus.NEEDS_ACTION,
+            inCart = false,
+            sortOrder = 0,
+            updatedAt = 5_000L,
+            categoryId = "Kühltheke",
+        )
+
+        // Device A checks off the item (inCart = true) with an older clock (4_000 < 5_000)
+        val remoteChecked = base.copy(inCart = true, updatedAt = 4_000L)
+        assertTrue(
+            LiveSyncCategoryCodec.shouldApplyRemoteItem(
+                local = base,
+                remote = remoteChecked,
+                remoteUpdatedBy = "uid-a",
+                localUid = "uid-b",
+                snapshotFromServer = true,
+                docHasPendingWrites = false,
+            )
+        )
+
+        // Device A completes checkout (status = COMPLETED) with an older clock
+        val remoteCompleted = base.copy(
+            status = com.keesedip.cartsmart.domain.model.ItemStatus.COMPLETED,
+            inCart = false,
+            updatedAt = 4_500L,
+        )
+        assertTrue(
+            LiveSyncCategoryCodec.shouldApplyRemoteItem(
+                local = base.copy(inCart = true),
+                remote = remoteCompleted,
+                remoteUpdatedBy = "uid-a",
+                localUid = "uid-b",
+                snapshotFromServer = true,
+                docHasPendingWrites = false,
+            )
+        )
+
+        // Local pending write on THIS doc must never be reverted by server snapshot
+        org.junit.Assert.assertFalse(
+            LiveSyncCategoryCodec.shouldApplyRemoteItem(
+                local = base.copy(inCart = true, updatedAt = 6_000L),
+                remote = base.copy(inCart = false, updatedAt = 7_000L),
+                remoteUpdatedBy = "uid-a",
+                localUid = "uid-b",
+                snapshotFromServer = true,
+                docHasPendingWrites = true,
+            )
+        )
+
+        // Older cached snapshot must not overwrite newer local check-off
+        org.junit.Assert.assertFalse(
+            LiveSyncCategoryCodec.shouldApplyRemoteItem(
+                local = base.copy(inCart = true, updatedAt = 6_000L),
+                remote = base.copy(inCart = false, updatedAt = 5_000L),
+                remoteUpdatedBy = "uid-a",
+                localUid = "uid-b",
+                snapshotFromServer = false,
+                docHasPendingWrites = false,
+            )
+        )
+
+        // Category change from another device converges cleanly
+        val remoteMovedCat = base.copy(categoryId = "Haushalt", updatedAt = 4_200L)
+        assertTrue(
+            LiveSyncCategoryCodec.shouldApplyRemoteItem(
+                local = base,
+                remote = remoteMovedCat,
+                remoteUpdatedBy = "uid-a",
+                localUid = "uid-b",
+                snapshotFromServer = true,
+                docHasPendingWrites = false,
+            )
+        )
+    }
 }

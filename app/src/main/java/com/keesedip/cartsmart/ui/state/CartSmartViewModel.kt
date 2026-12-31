@@ -7,6 +7,7 @@ import com.keesedip.cartsmart.data.local.SettingsRepository
 import com.keesedip.cartsmart.data.repository.AddItemOutcome
 import com.keesedip.cartsmart.data.repository.CartSmartRepository
 import com.keesedip.cartsmart.data.repository.CartSmartSnapshot
+import com.keesedip.cartsmart.data.repository.UpdateItemOutcome
 import com.keesedip.cartsmart.data.sync.RoomSyncStatus
 import com.keesedip.cartsmart.domain.classifier.DefaultCategories
 import com.keesedip.cartsmart.domain.classifier.ItemClassifier
@@ -193,19 +194,23 @@ class CartSmartViewModel(
 
         val activeItems = snap.items.filter { it.listId == activeList.id }
         val openItems = activeItems.filter { it.status == ItemStatus.NEEDS_ACTION }
+        val openItemsByList = snap.items
+            .filter { it.status == ItemStatus.NEEDS_ACTION }
+            .groupBy { it.listId }
         val inCartCount = openItems.count { it.inCart }
+
+        fun resolveActiveItemCat(item: ShoppingItem): String = ItemClassifier.resolveItemCategory(
+            summary = item.summary,
+            explicitCategoryId = item.categoryId,
+            learned = activeLearned,
+            orderedCategories = orderedIds,
+            useDefaultCategories = useDefaultCategories,
+            customCategories = activeCustoms,
+        )
 
         val categorizationEnabled = activeList.categorizationEnabled
         val groups = if (categorizationEnabled) {
-            val itemsByCategory = openItems.groupBy { item ->
-                ItemClassifier.resolveCategory(
-                    summary = item.summary,
-                    learned = activeLearned,
-                    orderedCategories = orderedIds,
-                    useDefaultCategories = useDefaultCategories,
-                    customCategories = activeCustoms,
-                )
-            }
+            val itemsByCategory = openItems.groupBy(::resolveActiveItemCat)
             orderedInfos.mapNotNull { catInfo ->
                 val rows = itemsByCategory[catInfo.id]
                     ?.sortedWith(compareBy<ShoppingItem> { it.inCart }.thenBy { it.sortOrder }.thenBy { it.updatedAt })
@@ -239,17 +244,38 @@ class CartSmartViewModel(
             emptyList()
         }
 
-        val openKeys = openItems.map { ItemClassifier.normalizeKey(it.summary) }.toSet()
-        val seenHistory = HashSet<String>()
-        val recentHistory = activeItems
-            .asReversed()
+        // Order completed items by most recently checked off so synced check-offs immediately appear first
+        val completedSorted = activeItems
             .filter { it.status == ItemStatus.COMPLETED }
-            .filter { item ->
+            .sortedByDescending { it.updatedAt }
+
+        val recentHistory = if (categorizationEnabled) {
+            val openKeyCats = openItems.map {
+                ItemClassifier.normalizeKey(it.summary) to resolveActiveItemCat(it)
+            }.toSet()
+            val seenHistory = HashSet<Pair<String, String>>()
+            completedSorted.filter { item ->
+                val k = ItemClassifier.normalizeKey(item.summary)
+                val c = resolveActiveItemCat(item)
+                k.isNotEmpty() && (k to c) !in openKeyCats && seenHistory.add(k to c)
+            }
+        } else {
+            val openKeys = openItems.map { ItemClassifier.normalizeKey(it.summary) }.toSet()
+            val seenHistory = HashSet<String>()
+            completedSorted.filter { item ->
                 val k = ItemClassifier.normalizeKey(item.summary)
                 k.isNotEmpty() && k !in openKeys && seenHistory.add(k)
             }
+        }
+
+        val recentHistoryCategories = if (categorizationEnabled) {
+            recentHistory.associate { item -> item.id to activeInfo(resolveActiveItemCat(item)) }
+        } else {
+            emptyMap()
+        }
 
         val trimmedQuery = ui.queryText.trim()
+        val queryKey = ItemClassifier.normalizeKey(trimmedQuery)
         val previewCategory = if (categorizationEnabled && trimmedQuery.isNotEmpty()) {
             val catId = ui.pendingCategoryOverride?.takeIf { it in orderedIds }
                 ?: ItemClassifier.resolveCategory(
@@ -264,6 +290,21 @@ class CartSmartViewModel(
             null
         }
 
+        val occupiedCategoriesForQuery = if (categorizationEnabled && queryKey.isNotEmpty()) {
+            openItems
+                .filter { ItemClassifier.normalizeKey(it.summary) == queryKey }
+                .map(::resolveActiveItemCat)
+                .toSet()
+        } else {
+            emptySet()
+        }
+
+        val previewDuplicateInCategory = when {
+            queryKey.isEmpty() -> false
+            categorizationEnabled -> previewCategory?.id in occupiedCategoriesForQuery
+            else -> openItems.any { ItemClassifier.normalizeKey(it.summary) == queryKey }
+        }
+
         val suggestions = if (trimmedQuery.length >= 2) {
             val lowerQ = trimmedQuery.lowercase()
             recentHistory
@@ -273,14 +314,8 @@ class CartSmartViewModel(
                 }
                 .take(5)
                 .map { item ->
-                    val catId = ItemClassifier.resolveCategory(
-                        summary = item.summary,
-                        learned = activeLearned,
-                        orderedCategories = orderedIds,
-                        useDefaultCategories = useDefaultCategories,
-                        customCategories = activeCustoms,
-                    )
-                    SuggestionUi(item = item, category = activeInfo(catId))
+                    val catInfo = recentHistoryCategories[item.id] ?: activeInfo(resolveActiveItemCat(item))
+                    SuggestionUi(item = item, category = catInfo)
                 }
         } else {
             emptyList()
@@ -307,6 +342,8 @@ class CartSmartViewModel(
             hiddenCategories = hiddenInfos,
             allCategoryNamesLower = activeCatData.allNamesLower,
             recentHistory = recentHistory,
+            recentHistoryCategories = recentHistoryCategories,
+            openItemsByList = openItemsByList,
             showAllHistory = ui.showAllHistory,
             openCount = openItems.size,
             inCartCount = inCartCount,
@@ -315,6 +352,8 @@ class CartSmartViewModel(
             learnedEntries = learnedEntries,
             queryText = ui.queryText,
             previewCategory = previewCategory,
+            previewDuplicateInCategory = previewDuplicateInCategory,
+            occupiedCategoriesForQuery = occupiedCategoriesForQuery,
             pendingCategoryOverride = if (categorizationEnabled) ui.pendingCategoryOverride else null,
             showQuickCategoryPicker = categorizationEnabled && ui.showQuickCategoryPicker,
             suggestions = suggestions,
@@ -500,7 +539,10 @@ class CartSmartViewModel(
         }
     }
 
-    fun submitNewItem(explicitText: String? = null) {
+    fun submitNewItem(
+        explicitText: String? = null,
+        explicitCategoryId: String? = null,
+    ) {
         val current = transient.value
         val text = (explicitText ?: current.queryText).trim()
         if (text.isEmpty()) return
@@ -508,7 +550,7 @@ class CartSmartViewModel(
         val snapshotState = uiState.value
         val activeList = snapshotState.activeList
         val activeListId = activeList.id
-        val overrideCat = if (explicitText == null) current.pendingCategoryOverride else null
+        val overrideCat = explicitCategoryId ?: if (explicitText == null) current.pendingCategoryOverride else null
         val orderedIds = snapshotState.orderedCategories.map { it.id }
         val resolvedCatId = if (activeList.categorizationEnabled) {
             overrideCat?.takeIf { it in orderedIds } ?: ItemClassifier.resolveCategory(
@@ -521,8 +563,8 @@ class CartSmartViewModel(
         } else {
             null
         }
-        val resolvedCatInfo = resolvedCatId?.let { id ->
-            snapshotState.orderedCategories.firstOrNull { it.id == id }
+        fun catInfoFor(id: String?) = id?.let { target ->
+            snapshotState.orderedCategories.firstOrNull { it.id == target }
         }
 
         transient.update {
@@ -536,34 +578,46 @@ class CartSmartViewModel(
         viewModelScope.launch {
             when (val outcome = repository.addOrUpdateItem(activeListId, text, overrideCat)) {
                 is AddItemOutcome.Added -> {
-                    resolvedCatId?.let(::expandCategoryIfCollapsed)
+                    val effectiveCat = outcome.categoryId ?: resolvedCatId
+                    val catInfo = catInfoFor(effectiveCat)
+                    effectiveCat?.let(::expandCategoryIfCollapsed)
                     flashItem(outcome.itemId)
-                    val msg = if (resolvedCatInfo != null) {
-                        "„$text“ in ${resolvedCatInfo.icon} ${resolvedCatInfo.name} hinzugefügt"
+                    val msg = if (catInfo != null) {
+                        "„$text“ in ${catInfo.icon} ${catInfo.name} hinzugefügt"
                     } else {
                         "„$text“ hinzugefügt"
                     }
                     showSnackbar(msg)
                 }
                 is AddItemOutcome.Reactivated -> {
-                    resolvedCatId?.let(::expandCategoryIfCollapsed)
+                    val effectiveCat = outcome.categoryId ?: resolvedCatId
+                    val catInfo = catInfoFor(effectiveCat)
+                    effectiveCat?.let(::expandCategoryIfCollapsed)
                     flashItem(outcome.itemId)
-                    val msg = if (resolvedCatInfo != null) {
-                        "„$text“ wieder in ${resolvedCatInfo.icon} ${resolvedCatInfo.name}"
+                    val msg = if (catInfo != null) {
+                        "„$text“ wieder in ${catInfo.icon} ${catInfo.name}"
                     } else {
                         "„$text“ wieder hinzugefügt"
                     }
                     showSnackbar(msg)
                 }
                 is AddItemOutcome.UpdatedExisting -> {
-                    resolvedCatId?.let(::expandCategoryIfCollapsed)
+                    val effectiveCat = outcome.categoryId ?: resolvedCatId
+                    effectiveCat?.let(::expandCategoryIfCollapsed)
                     flashItem(outcome.itemId)
                     showSnackbar("Aktualisiert: ${outcome.summary}")
                 }
                 is AddItemOutcome.AlreadyOpen -> {
-                    resolvedCatId?.let(::expandCategoryIfCollapsed)
+                    val effectiveCat = outcome.categoryId ?: resolvedCatId
+                    val catInfo = catInfoFor(effectiveCat)
+                    effectiveCat?.let(::expandCategoryIfCollapsed)
                     flashItem(outcome.itemId)
-                    showSnackbar("„${outcome.summary}“ steht bereits auf der Liste")
+                    val msg = if (catInfo != null) {
+                        "„${outcome.summary}“ steht bereits in ${catInfo.icon} ${catInfo.name} – für doppelt andere Kategorie wählen"
+                    } else {
+                        "„${outcome.summary}“ steht bereits auf der Liste"
+                    }
+                    showSnackbar(msg)
                 }
                 null -> Unit
             }
@@ -664,18 +718,47 @@ class CartSmartViewModel(
         val currentState = uiState.value
         val previousItem = currentState.editingItem
         val cleanName = newSummary.trim()
+        val effectiveTargetListId = targetListId?.takeIf { it.isNotBlank() } ?: previousItem?.listId
         val movedToOtherList = !targetListId.isNullOrBlank() && previousItem != null && targetListId != previousItem.listId
         val targetList = targetListId?.let { id -> currentState.lists.firstOrNull { it.list.id == id }?.list }
 
         closeEditItem()
         viewModelScope.launch {
-            repository.updateItem(itemId, newSummary, newNote, selectedCategoryId, targetListId, resetLearned)
-            if (movedToOtherList && targetList != null) {
-                showSnackbar("„$cleanName“ nach ${targetList.icon} „${targetList.name}“ verschoben")
-            } else {
-                expandCategoryIfCollapsed(selectedCategoryId)
-                flashItem(itemId)
-                showSnackbar("„$cleanName“ gespeichert")
+            when (
+                val outcome = repository.updateItem(
+                    itemId = itemId,
+                    newSummary = newSummary,
+                    newNote = newNote,
+                    selectedCategoryId = selectedCategoryId,
+                    targetListId = targetListId,
+                    resetLearned = resetLearned,
+                )
+            ) {
+                is UpdateItemOutcome.Updated -> {
+                    if (movedToOtherList && targetList != null) {
+                        showSnackbar("„$cleanName“ nach ${targetList.icon} „${targetList.name}“ verschoben")
+                    } else {
+                        (outcome.categoryId ?: selectedCategoryId).let(::expandCategoryIfCollapsed)
+                        flashItem(itemId)
+                        showSnackbar("„$cleanName“ gespeichert")
+                    }
+                }
+                is UpdateItemOutcome.DuplicateInSameCategory -> {
+                    val catInfo = effectiveTargetListId?.let { listId ->
+                        currentState.orderedCategoriesByList[listId]?.firstOrNull { it.id == outcome.categoryId }
+                    }
+                    if (!movedToOtherList) {
+                        outcome.categoryId?.let(::expandCategoryIfCollapsed)
+                        flashItem(outcome.existingItemId)
+                    }
+                    val msg = if (catInfo != null) {
+                        "„${outcome.existingSummary}“ gibt es bereits in ${catInfo.icon} ${catInfo.name}"
+                    } else {
+                        "„${outcome.existingSummary}“ steht bereits auf dieser Liste"
+                    }
+                    showSnackbar(msg)
+                }
+                UpdateItemOutcome.NotFound -> Unit
             }
         }
     }
