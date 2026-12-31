@@ -6,11 +6,13 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentChange
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.PersistentCacheSettings
 import com.keesedip.cartsmart.data.local.CartSmartDao
 import com.keesedip.cartsmart.data.local.CategoryEditEntity
@@ -30,6 +32,7 @@ import com.keesedip.cartsmart.domain.sync.LiveSyncInviteCodec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,8 +67,9 @@ data class JoinRoomResult(
  * Cloud Firestore Enterprise (`cartsmart-db`) with persistent local disk cache.
  *
  * Lists remain 100% local by default; only lists explicitly shared or joined touch Firestore.
- * Syncs list metadata, items (including product order), and per-list category configuration
- * (categorization mode, custom categories, edits, store-route order, and learned mappings).
+ * Syncs list metadata, items (including checked/completed status, per-item category, and product order),
+ * and per-list category configuration (categorization mode, custom categories, edits, store-route order,
+ * and learned mappings).
  */
 class FirebaseLiveSyncManager(
     context: Context,
@@ -74,7 +78,12 @@ class FirebaseLiveSyncManager(
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val authMutex = Mutex()
+    private val roomApplyMutex = Mutex()
     private val listenerLock = Any()
+
+    // Strict FIFO write submission queue: preserves exact operation order (e.g. toggleCart -> checkoutInCart)
+    // without blocking on network round-trips so offline writes enter Firestore's persistent queue immediately.
+    private val writeQueue = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
     private val activeListeners = mutableMapOf<String, Pair<ListenerRegistration, ListenerRegistration>>()
     private val _roomStatuses = MutableStateFlow<Map<String, RoomSyncStatus>>(emptyMap())
@@ -82,6 +91,50 @@ class FirebaseLiveSyncManager(
 
     @Volatile
     private var cachedUid: String? = null
+
+    init {
+        scope.launch {
+            for (task in writeQueue) {
+                runCatching { task() }.onFailure { err ->
+                    Log.w(TAG, "Serialized sync write failed", err)
+                }
+            }
+        }
+    }
+
+    private fun recordRoomWriteError(roomId: String, contextLabel: String, err: Throwable) {
+        Log.w(TAG, "$contextLabel failed for $roomId", err)
+        _roomStatuses.update { statuses ->
+            statuses.mapValues { (_, status) ->
+                if (status.roomId == roomId) status.copy(errorMessage = err.message) else status
+            }
+        }
+    }
+
+    private fun documentToItemEntity(
+        doc: DocumentSnapshot,
+        listId: String,
+        fallbackUpdatedAt: Long = 1L,
+    ): ShoppingItemEntity? {
+        val summary = doc.getString("summary")?.trim().orEmpty()
+        if (summary.isEmpty()) return null
+        val remoteId = doc.getString("id")?.takeIf { it.isNotBlank() } ?: doc.id
+        val status = doc.getString("status")
+            ?.takeIf { it == ItemStatus.NEEDS_ACTION.name || it == ItemStatus.COMPLETED.name }
+            ?: ItemStatus.NEEDS_ACTION.name
+        val categoryId = doc.getString("categoryId")?.trim()?.takeIf { it.isNotEmpty() }?.take(64)
+        return ShoppingItemEntity(
+            id = remoteId,
+            listId = listId,
+            summary = summary,
+            note = doc.getString("note").orEmpty(),
+            status = status,
+            inCart = doc.getBoolean("inCart") ?: false,
+            sortOrder = (doc.getLong("sortOrder") ?: 0L).toInt(),
+            updatedAt = doc.getLong("updatedAt") ?: fallbackUpdatedAt,
+            categoryId = categoryId,
+        )
+    }
 
     private val firebaseApp: FirebaseApp by lazy {
         FirebaseApp.getApps(appContext).firstOrNull { it.name == FIREBASE_APP_NAME }
@@ -234,117 +287,130 @@ class FirebaseLiveSyncManager(
             }
 
             scope.launch {
-                val local = dao.getAllLists().firstOrNull { it.id == listId } ?: return@launch
+                roomApplyMutex.withLock {
+                    val local = dao.getAllLists().firstOrNull { it.id == listId } ?: return@withLock
 
-                // Auto-upgrade legacy rooms created before v1.6.0 once when owner opens them
-                if (fromServer && remoteCatJson == null && remoteOwnerId == uid) {
-                    pushListCategoriesAsync(local.toDomain(), loadLocalCategoryConfig(listId))
-                    return@launch
-                }
+                    // Auto-upgrade legacy rooms created before v1.6.0 once when owner opens them
+                    if (fromServer && remoteCatJson == null && remoteOwnerId == uid) {
+                        pushListCategoriesAsync(local.toDomain(), loadLocalCategoryConfig(listId))
+                        return@withLock
+                    }
 
-                val isExternalCategoryUpdate = fromServer && (remoteCatUpdatedBy.isEmpty() || remoteCatUpdatedBy != uid)
-                val nextName = remoteName.ifEmpty { local.name }.take(40)
-                val nextIcon = remoteIcon.ifEmpty { local.icon }.take(8)
-                val nextCatEnabled = if (isExternalCategoryUpdate && remoteCatEnabled != null) {
-                    remoteCatEnabled
-                } else {
-                    local.categorizationEnabled
-                }
-                val nextUseDefaults = if (isExternalCategoryUpdate && remoteUseDefaults != null) {
-                    remoteUseDefaults
-                } else {
-                    local.useDefaultCategories
-                }
+                    val isExternalCategoryUpdate = fromServer && (remoteCatUpdatedBy.isEmpty() || remoteCatUpdatedBy != uid)
+                    val nextName = remoteName.ifEmpty { local.name }.take(40)
+                    val nextIcon = remoteIcon.ifEmpty { local.icon }.take(8)
+                    val nextCatEnabled = if (isExternalCategoryUpdate && remoteCatEnabled != null) {
+                        remoteCatEnabled
+                    } else {
+                        local.categorizationEnabled
+                    }
+                    val nextUseDefaults = if (isExternalCategoryUpdate && remoteUseDefaults != null) {
+                        remoteUseDefaults
+                    } else {
+                        local.useDefaultCategories
+                    }
 
-                if (
-                    local.name != nextName ||
-                    local.icon != nextIcon ||
-                    local.categorizationEnabled != nextCatEnabled ||
-                    local.useDefaultCategories != nextUseDefaults
-                ) {
-                    dao.upsertList(
-                        local.copy(
-                            name = nextName,
-                            icon = nextIcon,
-                            categorizationEnabled = nextCatEnabled,
-                            useDefaultCategories = nextUseDefaults,
+                    if (
+                        local.name != nextName ||
+                        local.icon != nextIcon ||
+                        local.categorizationEnabled != nextCatEnabled ||
+                        local.useDefaultCategories != nextUseDefaults
+                    ) {
+                        dao.upsertList(
+                            local.copy(
+                                name = nextName,
+                                icon = nextIcon,
+                                categorizationEnabled = nextCatEnabled,
+                                useDefaultCategories = nextUseDefaults,
+                            )
                         )
-                    )
-                }
+                    }
 
-                if (isExternalCategoryUpdate && remoteCatJson != null) {
-                    val decoded = LiveSyncCategoryCodec.decode(remoteCatJson)
-                    if (decoded != null) {
-                        applyRemoteCategoryConfig(listId, decoded)
+                    if (isExternalCategoryUpdate && remoteCatJson != null) {
+                        val decoded = LiveSyncCategoryCodec.decode(remoteCatJson)
+                        if (decoded != null) {
+                            applyRemoteCategoryConfig(listId, decoded)
+                        }
                     }
                 }
             }
         }
 
-        val itemsReg = roomRef.collection(SUBCOLLECTION_ITEMS).addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                Log.w(TAG, "Items listener error for $roomId: ${error.code}", error)
-                return@addSnapshotListener
-            }
-            if (snapshot == null) return@addSnapshotListener
+        val itemsReg = roomRef.collection(SUBCOLLECTION_ITEMS)
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+                if (error != null) {
+                    recordRoomWriteError(roomId, "Items listener", error)
+                    return@addSnapshotListener
+                }
+                if (snapshot == null) return@addSnapshotListener
 
-            val fromServer = !snapshot.metadata.hasPendingWrites()
-            val changes = snapshot.documentChanges
-            if (changes.isEmpty()) return@addSnapshotListener
+                val snapshotFromServer = !snapshot.metadata.isFromCache
+                _roomStatuses.update { map ->
+                    val prev = map[listId] ?: RoomSyncStatus(roomId = roomId)
+                    map + (
+                        listId to prev.copy(
+                            isFromCache = snapshot.metadata.isFromCache,
+                            hasPendingWrites = snapshot.metadata.hasPendingWrites(),
+                            errorMessage = null,
+                        )
+                    )
+                }
 
-            scope.launch {
-                val localById = dao.getItemsForList(listId).associateBy { it.id }
-                val toUpsert = mutableListOf<ShoppingItemEntity>()
-                val toDelete = mutableListOf<String>()
+                val changes = snapshot.documentChanges
+                if (!snapshotFromServer && changes.isEmpty()) return@addSnapshotListener
 
-                for (change in changes) {
-                    val doc = change.document
-                    when (change.type) {
-                        DocumentChange.Type.ADDED, DocumentChange.Type.MODIFIED -> {
-                            val summary = doc.getString("summary")?.trim().orEmpty()
-                            if (summary.isEmpty()) continue
-                            val remoteId = doc.getString("id")?.takeIf { it.isNotBlank() } ?: doc.id
-                            val remoteUpdatedAt = doc.getLong("updatedAt") ?: 1L
+                scope.launch {
+                    roomApplyMutex.withLock {
+                        val localById = dao.getItemsForList(listId).associateBy { it.id }
+                        val toUpsert = mutableListOf<ShoppingItemEntity>()
+                        val toDelete = mutableListOf<String>()
+
+                        val docsToInspect = if (snapshotFromServer) {
+                            // Full server snapshot reconciliation guarantees checked/completed states,
+                            // categories, and item order always converge even after offline/clock-skew/pending-write races.
+                            snapshot.documents
+                        } else {
+                            changes
+                                .filter { it.type == DocumentChange.Type.ADDED || it.type == DocumentChange.Type.MODIFIED }
+                                .map { it.document }
+                        }
+
+                        for (doc in docsToInspect) {
+                            val remoteEntity = documentToItemEntity(doc, listId) ?: continue
                             val remoteUpdatedBy = doc.getString("updatedBy").orEmpty()
-                            val remoteEntity = ShoppingItemEntity(
-                                id = remoteId,
-                                listId = listId,
-                                summary = summary,
-                                note = doc.getString("note").orEmpty(),
-                                status = doc.getString("status")
-                                    ?.takeIf { it == ItemStatus.NEEDS_ACTION.name || it == ItemStatus.COMPLETED.name }
-                                    ?: ItemStatus.NEEDS_ACTION.name,
-                                inCart = doc.getBoolean("inCart") ?: false,
-                                sortOrder = (doc.getLong("sortOrder") ?: 0L).toInt(),
-                                updatedAt = remoteUpdatedAt,
+                            val local = localById[remoteEntity.id]
+                            val shouldApply = LiveSyncCategoryCodec.shouldApplyRemoteItem(
+                                local = local?.toDomain(),
+                                remote = remoteEntity.toDomain(),
+                                remoteUpdatedBy = remoteUpdatedBy,
+                                localUid = uid,
+                                snapshotFromServer = snapshotFromServer,
+                                docHasPendingWrites = doc.metadata.hasPendingWrites(),
                             )
-
-                            val local = localById[remoteId]
-                            val shouldApply = when {
-                                local == null -> true
-                                remoteUpdatedAt > local.updatedAt -> true
-                                fromServer && remoteUpdatedBy != uid && local != remoteEntity -> true
-                                else -> false
-                            }
                             if (shouldApply) {
                                 toUpsert += remoteEntity
                             }
                         }
 
-                        DocumentChange.Type.REMOVED -> {
-                            if (fromServer && localById.containsKey(doc.id)) {
-                                toDelete += doc.id
+                        if (snapshotFromServer) {
+                            for (change in changes) {
+                                if (
+                                    change.type == DocumentChange.Type.REMOVED &&
+                                    !change.document.metadata.hasPendingWrites() &&
+                                    localById.containsKey(change.document.id)
+                                ) {
+                                    toDelete += change.document.id
+                                }
                             }
                         }
+
+                        if (toUpsert.isNotEmpty()) {
+                            dao.upsertItems(toUpsert)
+                        }
+                        toDelete.forEach { dao.deleteItem(it) }
                     }
                 }
-
-                if (toUpsert.isNotEmpty()) {
-                    dao.upsertItems(toUpsert)
-                }
-                toDelete.forEach { dao.deleteItem(it) }
             }
-        }
 
         synchronized(listenerLock) {
             if (activeListeners.containsKey(listId)) {
@@ -464,45 +530,33 @@ class FirebaseLiveSyncManager(
         val remoteCatConfig = LiveSyncCategoryCodec.decode(roomSnap.getString("categoryConfigJson"))
 
         val newListId = "s_${invite.roomId.lowercase()}"
-        val nextSort = dao.getMaxListSortOrder() + 1
-        dao.upsertList(
-            ShoppingListEntity(
-                id = newListId,
-                name = listName,
-                icon = listIcon,
-                sortOrder = nextSort,
-                createdAt = now,
-                categorizationEnabled = categorizationEnabled,
-                useDefaultCategories = useDefaultCategories,
-                syncRoomId = invite.roomId,
-                syncSecret = invite.inviteSecret,
-                syncOwnerUid = ownerUid,
-            )
-        )
-
-        if (remoteCatConfig != null) {
-            applyRemoteCategoryConfig(newListId, remoteCatConfig)
-        }
-
         val remoteItems = roomRef.collection(SUBCOLLECTION_ITEMS).get().await()
         val entities = remoteItems.documents.mapNotNull { doc ->
-            val summary = doc.getString("summary")?.trim().orEmpty()
-            if (summary.isEmpty()) return@mapNotNull null
-            ShoppingItemEntity(
-                id = doc.getString("id")?.takeIf { it.isNotBlank() } ?: doc.id,
-                listId = newListId,
-                summary = summary,
-                note = doc.getString("note").orEmpty(),
-                status = doc.getString("status")
-                    ?.takeIf { it == ItemStatus.NEEDS_ACTION.name || it == ItemStatus.COMPLETED.name }
-                    ?: ItemStatus.NEEDS_ACTION.name,
-                inCart = doc.getBoolean("inCart") ?: false,
-                sortOrder = (doc.getLong("sortOrder") ?: 0L).toInt(),
-                updatedAt = doc.getLong("updatedAt") ?: now,
-            )
+            documentToItemEntity(doc, newListId, fallbackUpdatedAt = now)
         }
-        if (entities.isNotEmpty()) {
-            dao.upsertItems(entities)
+
+        roomApplyMutex.withLock {
+            val nextSort = dao.getMaxListSortOrder() + 1
+            dao.upsertList(
+                ShoppingListEntity(
+                    id = newListId,
+                    name = listName,
+                    icon = listIcon,
+                    sortOrder = nextSort,
+                    createdAt = now,
+                    categorizationEnabled = categorizationEnabled,
+                    useDefaultCategories = useDefaultCategories,
+                    syncRoomId = invite.roomId,
+                    syncSecret = invite.inviteSecret,
+                    syncOwnerUid = ownerUid,
+                )
+            )
+            if (remoteCatConfig != null) {
+                applyRemoteCategoryConfig(newListId, remoteCatConfig)
+            }
+            if (entities.isNotEmpty()) {
+                dao.upsertItems(entities)
+            }
         }
 
         return JoinRoomResult(
@@ -558,7 +612,7 @@ class FirebaseLiveSyncManager(
 
     fun pushListMetadataAsync(list: ShoppingList) {
         val roomId = list.syncRoomId ?: return
-        scope.launch {
+        writeQueue.trySend {
             runCatching {
                 ensureSignedInUid()
                 firestore.collection(COLLECTION_ROOMS)
@@ -570,16 +624,16 @@ class FirebaseLiveSyncManager(
                             "updatedAt" to System.currentTimeMillis().coerceAtLeast(1L),
                         )
                     )
-                    .await()
+                    .addOnFailureListener { err -> recordRoomWriteError(roomId, "pushListMetadataAsync", err) }
             }.onFailure { err ->
-                Log.w(TAG, "pushListMetadataAsync failed for $roomId", err)
+                recordRoomWriteError(roomId, "pushListMetadataAsync", err)
             }
         }
     }
 
     fun pushListCategoriesAsync(list: ShoppingList, config: ListCategoryConfig) {
         val roomId = list.syncRoomId ?: return
-        scope.launch {
+        writeQueue.trySend {
             runCatching {
                 val uid = ensureSignedInUid()
                 val now = System.currentTimeMillis().coerceAtLeast(1L)
@@ -598,15 +652,15 @@ class FirebaseLiveSyncManager(
                             "updatedAt" to now,
                         )
                     )
-                    .await()
+                    .addOnFailureListener { err -> recordRoomWriteError(roomId, "pushListCategoriesAsync", err) }
             }.onFailure { err ->
-                Log.w(TAG, "pushListCategoriesAsync failed for $roomId", err)
+                recordRoomWriteError(roomId, "pushListCategoriesAsync", err)
             }
         }
     }
 
     fun pushItemUpsertAsync(roomId: String, item: ShoppingItem) {
-        scope.launch {
+        writeQueue.trySend {
             runCatching {
                 val uid = ensureSignedInUid()
                 firestore.collection(COLLECTION_ROOMS)
@@ -614,36 +668,38 @@ class FirebaseLiveSyncManager(
                     .collection(SUBCOLLECTION_ITEMS)
                     .document(item.id)
                     .set(itemToFirestoreMap(item, uid))
-                    .await()
+                    .addOnFailureListener { err -> recordRoomWriteError(roomId, "pushItemUpsertAsync/${item.id}", err) }
             }.onFailure { err ->
-                Log.w(TAG, "pushItemUpsertAsync failed for $roomId/${item.id}", err)
+                recordRoomWriteError(roomId, "pushItemUpsertAsync/${item.id}", err)
             }
         }
     }
 
     fun pushItemsUpsertAsync(roomId: String, items: List<ShoppingItem>) {
         if (items.isEmpty()) return
-        scope.launch {
+        val snapshotItems = items.toList()
+        writeQueue.trySend {
             runCatching {
                 val uid = ensureSignedInUid()
                 val itemsCol = firestore.collection(COLLECTION_ROOMS)
                     .document(roomId)
                     .collection(SUBCOLLECTION_ITEMS)
-                items.chunked(400).forEach { chunk ->
+                snapshotItems.chunked(400).forEach { chunk ->
                     val batch = firestore.batch()
                     chunk.forEach { item ->
                         batch.set(itemsCol.document(item.id), itemToFirestoreMap(item, uid))
                     }
-                    batch.commit().await()
+                    batch.commit()
+                        .addOnFailureListener { err -> recordRoomWriteError(roomId, "pushItemsUpsertAsync", err) }
                 }
             }.onFailure { err ->
-                Log.w(TAG, "pushItemsUpsertAsync failed for $roomId", err)
+                recordRoomWriteError(roomId, "pushItemsUpsertAsync", err)
             }
         }
     }
 
     fun pushItemDeleteAsync(roomId: String, itemId: String) {
-        scope.launch {
+        writeQueue.trySend {
             runCatching {
                 ensureSignedInUid()
                 firestore.collection(COLLECTION_ROOMS)
@@ -651,28 +707,30 @@ class FirebaseLiveSyncManager(
                     .collection(SUBCOLLECTION_ITEMS)
                     .document(itemId)
                     .delete()
-                    .await()
+                    .addOnFailureListener { err -> recordRoomWriteError(roomId, "pushItemDeleteAsync/$itemId", err) }
             }.onFailure { err ->
-                Log.w(TAG, "pushItemDeleteAsync failed for $roomId/$itemId", err)
+                recordRoomWriteError(roomId, "pushItemDeleteAsync/$itemId", err)
             }
         }
     }
 
     fun pushItemsDeleteAsync(roomId: String, itemIds: List<String>) {
         if (itemIds.isEmpty()) return
-        scope.launch {
+        val snapshotIds = itemIds.toList()
+        writeQueue.trySend {
             runCatching {
                 ensureSignedInUid()
                 val itemsCol = firestore.collection(COLLECTION_ROOMS)
                     .document(roomId)
                     .collection(SUBCOLLECTION_ITEMS)
-                itemIds.chunked(400).forEach { chunk ->
+                snapshotIds.chunked(400).forEach { chunk ->
                     val batch = firestore.batch()
                     chunk.forEach { id -> batch.delete(itemsCol.document(id)) }
-                    batch.commit().await()
+                    batch.commit()
+                        .addOnFailureListener { err -> recordRoomWriteError(roomId, "pushItemsDeleteAsync", err) }
                 }
             }.onFailure { err ->
-                Log.w(TAG, "pushItemsDeleteAsync failed for $roomId", err)
+                recordRoomWriteError(roomId, "pushItemsDeleteAsync", err)
             }
         }
     }
@@ -686,6 +744,7 @@ class FirebaseLiveSyncManager(
         "sortOrder" to item.sortOrder.coerceIn(-100_000, 1_000_000),
         "updatedAt" to item.updatedAt.coerceAtLeast(1L),
         "updatedBy" to uid,
+        "categoryId" to item.categoryId?.trim()?.take(64).orEmpty(),
     )
 
     companion object {

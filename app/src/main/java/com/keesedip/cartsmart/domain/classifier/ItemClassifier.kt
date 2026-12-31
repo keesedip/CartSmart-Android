@@ -142,6 +142,29 @@ object ItemClassifier {
         return FALLBACK_CATEGORY
     }
 
+    /**
+     * Resolves an item's effective category, honoring its explicit `explicitCategoryId` when present
+     * and still available in `orderedCategories`, otherwise falling back to learned/automatic resolution.
+     */
+    fun resolveItemCategory(
+        summary: String,
+        explicitCategoryId: String?,
+        learned: Map<String, String>,
+        orderedCategories: List<String>,
+        useDefaultCategories: Boolean = true,
+        customCategories: List<CustomCategory> = emptyList(),
+    ): String {
+        val explicit = explicitCategoryId?.trim()?.takeIf { it.isNotEmpty() && it in orderedCategories }
+        if (explicit != null) return explicit
+        return resolveCategory(
+            summary = summary,
+            learned = learned,
+            orderedCategories = orderedCategories,
+            useDefaultCategories = useDefaultCategories,
+            customCategories = customCategories,
+        )
+    }
+
     fun computeOrderedCategories(
         customIds: List<String>,
         hiddenIds: Set<String>,

@@ -82,13 +82,15 @@ object BackupCodec {
         val mergedItemsByKey = LinkedHashMap<String, ShoppingItem>()
         for (item in local.items) {
             val norm = ItemClassifier.normalizeKey(item.summary).ifEmpty { item.id }
-            val compositeKey = "${item.listId}::$norm"
+            val catPart = item.categoryId?.trim().orEmpty()
+            val compositeKey = "${item.listId}::$catPart::$norm"
             mergedItemsByKey[compositeKey] = item
         }
         for (remote in incoming.items) {
             val targetListId = if (remote.listId in mergedListsById) remote.listId else DEFAULT_LIST_ID
             val norm = ItemClassifier.normalizeKey(remote.summary).ifEmpty { remote.id }
-            val compositeKey = "$targetListId::$norm"
+            val catPart = remote.categoryId?.trim().orEmpty()
+            val compositeKey = "$targetListId::$catPart::$norm"
             val existing = mergedItemsByKey[compositeKey]
             if (existing == null) {
                 mergedItemsByKey[compositeKey] = remote.copy(listId = targetListId)

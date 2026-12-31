@@ -43,10 +43,20 @@ data class CartSmartSnapshot(
 )
 
 sealed interface AddItemOutcome {
-    data class Added(val itemId: String) : AddItemOutcome
-    data class Reactivated(val itemId: String) : AddItemOutcome
-    data class UpdatedExisting(val itemId: String, val summary: String) : AddItemOutcome
-    data class AlreadyOpen(val itemId: String, val summary: String) : AddItemOutcome
+    data class Added(val itemId: String, val categoryId: String? = null) : AddItemOutcome
+    data class Reactivated(val itemId: String, val categoryId: String? = null) : AddItemOutcome
+    data class UpdatedExisting(val itemId: String, val summary: String, val categoryId: String? = null) : AddItemOutcome
+    data class AlreadyOpen(val itemId: String, val summary: String, val categoryId: String? = null) : AddItemOutcome
+}
+
+sealed interface UpdateItemOutcome {
+    data class Updated(val itemId: String, val categoryId: String?) : UpdateItemOutcome
+    data class DuplicateInSameCategory(
+        val existingItemId: String,
+        val existingSummary: String,
+        val categoryId: String?,
+    ) : UpdateItemOutcome
+    data object NotFound : UpdateItemOutcome
 }
 
 class CartSmartRepository(
@@ -125,6 +135,68 @@ class CartSmartRepository(
         learned = dao.getLearnedCategoriesForList(listId).associate { it.itemKey to it.categoryId },
         order = dao.getCategoryOrderForList(listId).sortedBy { it.position }.map { it.categoryId },
     )
+
+    private data class ListCategoryResolution(
+        val categorizationEnabled: Boolean,
+        val useDefaults: Boolean,
+        val customs: List<CustomCategory>,
+        val orderedIds: List<String>,
+        val learned: Map<String, String>,
+    ) {
+        fun effectiveCategory(item: ShoppingItem): String? =
+            if (!categorizationEnabled) {
+                null
+            } else {
+                ItemClassifier.resolveItemCategory(
+                    summary = item.summary,
+                    explicitCategoryId = item.categoryId,
+                    learned = learned,
+                    orderedCategories = orderedIds,
+                    useDefaultCategories = useDefaults,
+                    customCategories = customs,
+                )
+            }
+
+        fun resolveForNew(summary: String, overrideCategory: String?): String? {
+            if (!categorizationEnabled) return null
+            val validOverride = overrideCategory?.trim()?.takeIf { it.isNotEmpty() && it in orderedIds }
+            return validOverride ?: ItemClassifier.resolveCategory(
+                summary = summary,
+                learned = learned,
+                orderedCategories = orderedIds,
+                useDefaultCategories = useDefaults,
+                customCategories = customs,
+            )
+        }
+    }
+
+    private suspend fun loadListCategoryResolution(listId: String): ListCategoryResolution {
+        val list = dao.getAllLists().firstOrNull { it.id == listId }
+        val categorizationEnabled = list?.categorizationEnabled ?: true
+        val useDefaults = list?.useDefaultCategories ?: true
+        val customs = dao.getCustomCategoriesForList(listId).map { it.toDomain() }
+        val hiddenIds = dao.getCategoryEditsForList(listId)
+            .filter { it.hidden }
+            .map { it.categoryId }
+            .toSet()
+        val savedOrder = dao.getCategoryOrderForList(listId)
+            .sortedBy { it.position }
+            .map { it.categoryId }
+        val orderedIds = ItemClassifier.computeOrderedCategories(
+            customIds = customs.map { it.id },
+            hiddenIds = hiddenIds,
+            savedOrder = savedOrder,
+            useDefaultCategories = useDefaults,
+        )
+        val learned = dao.getLearnedCategoriesForList(listId).associate { it.itemKey to it.categoryId }
+        return ListCategoryResolution(
+            categorizationEnabled = categorizationEnabled,
+            useDefaults = useDefaults,
+            customs = customs,
+            orderedIds = orderedIds,
+            learned = learned,
+        )
+    }
 
     private suspend fun pushCategoryStateIfShared(listId: String) {
         val list = dao.getAllLists().firstOrNull { it.id == listId }?.toDomain() ?: return
@@ -305,38 +377,76 @@ class CartSmartRepository(
 
         val key = ItemClassifier.normalizeKey(text)
         val roomId = roomIdForList(listId)
-
-        var learnedChanged = false
-        if (!overrideCategory.isNullOrBlank() && key.isNotEmpty()) {
-            dao.upsertLearned(LearnedCategoryEntity(listId = listId, itemKey = key, categoryId = overrideCategory.trim()))
-            learnedChanged = true
+        val resolution = loadListCategoryResolution(listId)
+        val validOverride = overrideCategory?.trim()?.takeIf {
+            resolution.categorizationEnabled && it.isNotEmpty() && it in resolution.orderedIds
         }
+        val targetCat = resolution.resolveForNew(text, validOverride)
 
         val listItems = dao.getItemsForList(listId).map { it.toDomain() }
 
         val existingOpen = listItems.firstOrNull {
-            it.status == ItemStatus.NEEDS_ACTION && ItemClassifier.normalizeKey(it.summary) == key
+            it.status == ItemStatus.NEEDS_ACTION &&
+                ItemClassifier.normalizeKey(it.summary) == key &&
+                (!resolution.categorizationEnabled || resolution.effectiveCategory(it) == targetCat)
         }
         if (existingOpen != null) {
-            if (learnedChanged) pushCategoryStateIfShared(listId)
-            if (existingOpen.summary != text) {
+            val summaryChanged = existingOpen.summary != text && run {
                 val parsedNew = ItemClassifier.parseQuantity(text)
-                if (parsedNew.quantity.isNotEmpty() || !existingOpen.summary.equals(text, ignoreCase = true)) {
-                    val updated = existingOpen.copy(
-                        summary = text,
-                        updatedAt = nextTimestamp(existingOpen.updatedAt),
-                    )
-                    dao.upsertItem(ShoppingItemEntity.fromDomain(updated))
-                    roomId?.let { liveSync?.pushItemUpsertAsync(it, updated) }
-                    return AddItemOutcome.UpdatedExisting(existingOpen.id, text)
-                }
+                parsedNew.quantity.isNotEmpty() || !existingOpen.summary.equals(text, ignoreCase = true)
             }
-            return AddItemOutcome.AlreadyOpen(existingOpen.id, existingOpen.summary)
+            if (summaryChanged) {
+                val updated = existingOpen.copy(
+                    summary = text,
+                    categoryId = targetCat ?: existingOpen.categoryId,
+                    updatedAt = nextTimestamp(existingOpen.updatedAt),
+                )
+                dao.upsertItem(ShoppingItemEntity.fromDomain(updated))
+                roomId?.let { liveSync?.pushItemUpsertAsync(it, updated) }
+                return AddItemOutcome.UpdatedExisting(existingOpen.id, text, targetCat)
+            }
+            return AddItemOutcome.AlreadyOpen(existingOpen.id, existingOpen.summary, targetCat)
         }
 
-        val existingCompleted = listItems.firstOrNull {
-            it.status == ItemStatus.COMPLETED && ItemClassifier.normalizeKey(it.summary) == key
+        val openInOtherCategories = if (resolution.categorizationEnabled) {
+            listItems.filter {
+                it.status == ItemStatus.NEEDS_ACTION && ItemClassifier.normalizeKey(it.summary) == key
+            }
+        } else {
+            emptyList()
         }
+
+        // Pin any legacy unpinned open items with the same name to their current category
+        // so adding a duplicate in another category can never shift existing items.
+        val pinnedOthers = openInOtherCategories.mapNotNull { existing ->
+            if (!existing.categoryId.isNullOrBlank()) return@mapNotNull null
+            val currentCat = resolution.effectiveCategory(existing) ?: return@mapNotNull null
+            existing.copy(
+                categoryId = currentCat,
+                updatedAt = nextTimestamp(existing.updatedAt),
+            )
+        }
+        if (pinnedOthers.isNotEmpty()) {
+            dao.upsertItems(pinnedOthers.map { ShoppingItemEntity.fromDomain(it) })
+            roomId?.let { liveSync?.pushItemsUpsertAsync(it, pinnedOthers) }
+        }
+
+        // Only update the default learned mapping when no other open duplicate exists in another category
+        var learnedChanged = false
+        if (validOverride != null && key.isNotEmpty() && openInOtherCategories.isEmpty()) {
+            if (resolution.learned[key] != validOverride) {
+                dao.upsertLearned(LearnedCategoryEntity(listId = listId, itemKey = key, categoryId = validOverride))
+                learnedChanged = true
+            }
+        }
+
+        val existingCompleted = listItems
+            .filter {
+                it.status == ItemStatus.COMPLETED &&
+                    ItemClassifier.normalizeKey(it.summary) == key &&
+                    (!resolution.categorizationEnabled || resolution.effectiveCategory(it) == targetCat)
+            }
+            .maxByOrNull { it.updatedAt }
         if (existingCompleted != null) {
             val nextSort = dao.getMaxSortOrderForList(listId) + 1
             val reactivated = existingCompleted.copy(
@@ -345,11 +455,12 @@ class CartSmartRepository(
                 inCart = false,
                 sortOrder = nextSort,
                 updatedAt = nextTimestamp(existingCompleted.updatedAt),
+                categoryId = targetCat,
             )
             dao.upsertItem(ShoppingItemEntity.fromDomain(reactivated))
             if (learnedChanged) pushCategoryStateIfShared(listId)
             roomId?.let { liveSync?.pushItemUpsertAsync(it, reactivated) }
-            return AddItemOutcome.Reactivated(existingCompleted.id)
+            return AddItemOutcome.Reactivated(existingCompleted.id, targetCat)
         }
 
         val newId = UUID.randomUUID().toString()
@@ -363,11 +474,12 @@ class CartSmartRepository(
             inCart = false,
             sortOrder = nextSort,
             updatedAt = nextTimestamp(),
+            categoryId = targetCat,
         )
         dao.upsertItem(created)
         if (learnedChanged) pushCategoryStateIfShared(listId)
         roomId?.let { liveSync?.pushItemUpsertAsync(it, created.toDomain()) }
-        return AddItemOutcome.Added(newId)
+        return AddItemOutcome.Added(newId, targetCat)
     }
 
     suspend fun toggleCart(itemId: String) {
@@ -450,46 +562,101 @@ class CartSmartRepository(
         selectedCategoryId: String,
         targetListId: String? = null,
         resetLearned: Boolean = false,
-    ) {
-        val entity = dao.getItemById(itemId) ?: return
+    ): UpdateItemOutcome {
+        val entity = dao.getItemById(itemId) ?: return UpdateItemOutcome.NotFound
         val cleanName = newSummary.trim()
-        if (cleanName.isEmpty()) return
+        if (cleanName.isEmpty()) return UpdateItemOutcome.NotFound
 
         val oldListId = entity.listId
         val nextListId = targetListId?.takeIf { it.isNotBlank() } ?: oldListId
-        val targetList = dao.getAllLists().firstOrNull { it.id == nextListId }
-        val useDefaults = targetList?.useDefaultCategories ?: true
-        val targetCustoms = dao.getCustomCategoriesForList(nextListId).map { it.toDomain() }
-        val targetHidden = dao.getCategoryEditsForList(nextListId).filter { it.hidden }.map { it.categoryId }.toSet()
-        val targetOrder = dao.getCategoryOrderForList(nextListId).map { it.categoryId }
-        val targetOrderedIds = ItemClassifier.computeOrderedCategories(
-            customIds = targetCustoms.map { it.id },
-            hiddenIds = targetHidden,
-            savedOrder = targetOrder,
-            useDefaultCategories = useDefaults,
-        )
+        val targetResolution = loadListCategoryResolution(nextListId)
 
         val oldKey = ItemClassifier.normalizeKey(entity.summary)
         val newKey = ItemClassifier.normalizeKey(cleanName)
         val autoCat = ItemClassifier.resolveCategory(
             summary = newKey,
             learned = emptyMap(),
-            orderedCategories = targetOrderedIds,
-            useDefaultCategories = useDefaults,
-            customCategories = targetCustoms,
+            orderedCategories = targetResolution.orderedIds,
+            useDefaultCategories = targetResolution.useDefaults,
+            customCategories = targetResolution.customs,
         )
 
+        val effectiveTargetCat: String? = when {
+            !targetResolution.categorizationEnabled -> null
+            resetLearned -> autoCat
+            selectedCategoryId in targetResolution.orderedIds -> selectedCategoryId
+            else -> targetResolution.effectiveCategory(entity.toDomain().copy(summary = cleanName))
+        }
+
+        val targetListItems = dao.getItemsForList(nextListId).map { it.toDomain() }
+        if (entity.status == ItemStatus.NEEDS_ACTION.name) {
+            val collidingOpen = targetListItems.firstOrNull { other ->
+                other.id != itemId &&
+                    other.status == ItemStatus.NEEDS_ACTION &&
+                    ItemClassifier.normalizeKey(other.summary) == newKey &&
+                    (!targetResolution.categorizationEnabled || targetResolution.effectiveCategory(other) == effectiveTargetCat)
+            }
+            if (collidingOpen != null) {
+                return UpdateItemOutcome.DuplicateInSameCategory(
+                    existingItemId = collidingOpen.id,
+                    existingSummary = collidingOpen.summary,
+                    categoryId = effectiveTargetCat,
+                )
+            }
+        }
+
+        val otherOpenSameNewKey = if (targetResolution.categorizationEnabled) {
+            targetListItems.filter { other ->
+                other.id != itemId &&
+                    other.status == ItemStatus.NEEDS_ACTION &&
+                    ItemClassifier.normalizeKey(other.summary) == newKey
+            }
+        } else {
+            emptyList()
+        }
+        val otherOpenSameOldKey = if (targetResolution.categorizationEnabled && oldListId == nextListId && oldKey != newKey) {
+            targetListItems.filter { other ->
+                other.id != itemId &&
+                    other.status == ItemStatus.NEEDS_ACTION &&
+                    ItemClassifier.normalizeKey(other.summary) == oldKey
+            }
+        } else {
+            emptyList()
+        }
+
+        // Pin any legacy unpinned sibling items with the same key before modifying learned mappings
+        val pinnedSiblings = (otherOpenSameNewKey + otherOpenSameOldKey)
+            .distinctBy { it.id }
+            .mapNotNull { other ->
+                if (!other.categoryId.isNullOrBlank()) return@mapNotNull null
+                val currentCat = targetResolution.effectiveCategory(other) ?: return@mapNotNull null
+                other.copy(
+                    categoryId = currentCat,
+                    updatedAt = nextTimestamp(other.updatedAt),
+                )
+            }
+        if (pinnedSiblings.isNotEmpty()) {
+            dao.upsertItems(pinnedSiblings.map { ShoppingItemEntity.fromDomain(it) })
+            roomIdForList(nextListId)?.let { roomId ->
+                liveSync?.pushItemsUpsertAsync(roomId, pinnedSiblings)
+            }
+        }
+
         var learnedChanged = false
-        if (targetList?.categorizationEnabled != false) {
+        if (targetResolution.categorizationEnabled) {
             if (resetLearned) {
-                if (oldKey.isNotEmpty() && oldListId == nextListId) dao.deleteLearned(nextListId, oldKey)
-                if (newKey.isNotEmpty()) dao.deleteLearned(nextListId, newKey)
+                if (oldKey.isNotEmpty() && oldListId == nextListId && otherOpenSameOldKey.isEmpty()) {
+                    dao.deleteLearned(nextListId, oldKey)
+                }
+                if (newKey.isNotEmpty() && otherOpenSameNewKey.isEmpty()) {
+                    dao.deleteLearned(nextListId, newKey)
+                }
                 learnedChanged = true
-            } else {
-                val existingLearned = dao.getLearnedCategoriesForList(nextListId).associate { it.itemKey to it.categoryId }
+            } else if (otherOpenSameNewKey.isEmpty()) {
+                val existingLearned = targetResolution.learned
                 val hadLearned = existingLearned.containsKey(newKey) || (oldListId == nextListId && existingLearned.containsKey(oldKey))
-                if (selectedCategoryId in targetOrderedIds && (selectedCategoryId != autoCat || hadLearned)) {
-                    if (oldListId == nextListId && oldKey.isNotEmpty() && oldKey != newKey) {
+                if (effectiveTargetCat != null && (effectiveTargetCat != autoCat || hadLearned)) {
+                    if (oldListId == nextListId && oldKey.isNotEmpty() && oldKey != newKey && otherOpenSameOldKey.isEmpty()) {
                         dao.deleteLearned(nextListId, oldKey)
                     }
                     if (newKey.isNotEmpty()) {
@@ -497,7 +664,7 @@ class CartSmartRepository(
                             LearnedCategoryEntity(
                                 listId = nextListId,
                                 itemKey = newKey,
-                                categoryId = selectedCategoryId,
+                                categoryId = effectiveTargetCat,
                             )
                         )
                         learnedChanged = true
@@ -512,12 +679,19 @@ class CartSmartRepository(
             entity.sortOrder
         }
 
+        val storedCategoryId = when {
+            !targetResolution.categorizationEnabled -> null
+            resetLearned && otherOpenSameNewKey.isEmpty() -> null
+            else -> effectiveTargetCat
+        }
+
         val updated = entity.copy(
             listId = nextListId,
             summary = cleanName,
             note = newNote.trim(),
             sortOrder = nextSortOrder,
             updatedAt = nextTimestamp(entity.updatedAt),
+            categoryId = storedCategoryId,
         )
         dao.upsertItem(updated)
 
@@ -532,15 +706,50 @@ class CartSmartRepository(
         roomIdForList(nextListId)?.let { newRoomId ->
             liveSync?.pushItemUpsertAsync(newRoomId, updated.toDomain())
         }
+        return UpdateItemOutcome.Updated(itemId, effectiveTargetCat)
     }
 
     suspend fun removeLearnedKey(listId: String, itemKey: String) {
         dao.deleteLearned(listId, itemKey)
+        val items = dao.getItemsForList(listId).map { it.toDomain() }
+        val matchingOpen = items.filter {
+            it.status == ItemStatus.NEEDS_ACTION && ItemClassifier.normalizeKey(it.summary) == itemKey
+        }
+        // Only clear explicit categoryId when there is a single open item for this key (never merge duplicates)
+        if (matchingOpen.size == 1 && !matchingOpen.first().categoryId.isNullOrBlank()) {
+            val resetItem = matchingOpen.first().copy(
+                categoryId = null,
+                updatedAt = nextTimestamp(matchingOpen.first().updatedAt),
+            )
+            dao.upsertItem(ShoppingItemEntity.fromDomain(resetItem))
+            roomIdForList(listId)?.let { roomId ->
+                liveSync?.pushItemUpsertAsync(roomId, resetItem)
+            }
+        }
         pushCategoryStateIfShared(listId)
     }
 
     suspend fun clearAllLearned(listId: String) {
+        val clearedKeys = dao.getLearnedCategoriesForList(listId).map { it.itemKey }.toSet()
         dao.clearLearnedForList(listId)
+        if (clearedKeys.isNotEmpty()) {
+            val openItems = dao.getItemsForList(listId)
+                .map { it.toDomain() }
+                .filter { it.status == ItemStatus.NEEDS_ACTION }
+            val byKey = openItems.groupBy { ItemClassifier.normalizeKey(it.summary) }
+            val toReset = byKey.entries.mapNotNull { (key, group) ->
+                if (key !in clearedKeys || group.size != 1) return@mapNotNull null
+                val single = group.first()
+                if (single.categoryId.isNullOrBlank()) return@mapNotNull null
+                single.copy(categoryId = null, updatedAt = nextTimestamp(single.updatedAt))
+            }
+            if (toReset.isNotEmpty()) {
+                dao.upsertItems(toReset.map { ShoppingItemEntity.fromDomain(it) })
+                roomIdForList(listId)?.let { roomId ->
+                    liveSync?.pushItemsUpsertAsync(roomId, toReset)
+                }
+            }
+        }
         pushCategoryStateIfShared(listId)
     }
 
@@ -650,6 +859,15 @@ class CartSmartRepository(
         }
         dao.deleteCategoryFromOrder(listId, id)
         dao.deleteLearnedByCategory(listId, id)
+        val affectedItems = dao.getItemsForList(listId)
+            .filter { it.categoryId == id }
+            .map { it.copy(categoryId = null, updatedAt = nextTimestamp(it.updatedAt)) }
+        if (affectedItems.isNotEmpty()) {
+            dao.upsertItems(affectedItems)
+            roomIdForList(listId)?.let { roomId ->
+                liveSync?.pushItemsUpsertAsync(roomId, affectedItems.map { it.toDomain() })
+            }
+        }
         pushCategoryStateIfShared(listId)
     }
 

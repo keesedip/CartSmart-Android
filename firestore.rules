@@ -24,6 +24,7 @@ rules_version = '2';
 //   sortOrder: int (-100000..1000000)
 //   updatedAt: int (> 0)
 //   updatedBy: string (1..128, == request.auth.uid on create/update)
+//   categoryId: string (optional, 0..64, explicit per-item category override or '')
 //
 // Access Matrix:
 // - rooms/{roomId}:
@@ -152,7 +153,7 @@ service cloud.firestore {
           'id', 'summary', 'note', 'status', 'inCart', 'sortOrder', 'updatedAt', 'updatedBy'
         ])
         && hasOnlyAllowedFields(data, [
-          'id', 'summary', 'note', 'status', 'inCart', 'sortOrder', 'updatedAt', 'updatedBy'
+          'id', 'summary', 'note', 'status', 'inCart', 'sortOrder', 'updatedAt', 'updatedBy', 'categoryId'
         ])
         && data.id is string && data.id == itemId && data.id.size() >= 1 && data.id.size() <= 128
         && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 200
@@ -161,7 +162,8 @@ service cloud.firestore {
         && data.inCart is bool
         && data.sortOrder is int && data.sortOrder >= -100000 && data.sortOrder <= 1000000
         && data.updatedAt is int && data.updatedAt > 0
-        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && (!('categoryId' in data) || (data.categoryId is string && data.categoryId.size() <= 64 && data.categoryId.toUtf8().size() <= 128));
     }
 
     match /rooms/{roomId} {

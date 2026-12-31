@@ -141,4 +141,30 @@ object LiveSyncCategoryCodec {
         }
         return result
     }
+
+    /**
+     * Decides whether a remote Firestore item snapshot should overwrite the local Room copy.
+     *
+     * Guarantees that in-flight local writes (`docHasPendingWrites == true`) are never reverted
+     * while remote checked-off (`inCart`), completed (`status = COMPLETED`), reordered, or
+     * re-categorized updates from other devices always converge once authoritative on the server,
+     * even under clock skew.
+     */
+    fun shouldApplyRemoteItem(
+        local: com.keesedip.cartsmart.domain.model.ShoppingItem?,
+        remote: com.keesedip.cartsmart.domain.model.ShoppingItem,
+        remoteUpdatedBy: String,
+        localUid: String,
+        snapshotFromServer: Boolean,
+        docHasPendingWrites: Boolean,
+    ): Boolean {
+        if (local == null) return true
+        if (docHasPendingWrites) return false
+        if (remote.updatedAt > local.updatedAt) return true
+        if (snapshotFromServer && remoteUpdatedBy != localUid && local != remote) return true
+        if (snapshotFromServer && remoteUpdatedBy == localUid && remote.updatedAt >= local.updatedAt && local != remote) {
+            return true
+        }
+        return false
+    }
 }
